@@ -40,6 +40,18 @@ the same listener (SSE as fallback), and Bun bundles and serves the client from 
   other.
 - **Nothing about a subsystem is designed twice.** A rule stated at one call site and restated at
   another drifts silently; the wiki pages record which rules exist and why, measured.
+- **A Bun process's RSS is not the memory it is using — the sweep and the health payload read the
+  OS's PHYSICAL FOOTPRINT.** Measured on this machine against a live server that had read and
+  dropped transcripts: `ps` RSS **752 MB** while `vmmap -summary` charged the process **70.6 MB**
+  (JS heap 24 MB), and `Bun.gc(true)` moved nothing — the sweep logged `swept 1049 MB → 1050 MB`
+  every minute for hours, then the same process's RSS fell to 134 MB on its own when the OS
+  reclaimed the clean pages. So `src/server/lib/lifecycle/memory.ts` applies
+  `KABMO_MEMORY_CEILING_MB` (default 1024) to the footprint, reports `rssMB` beside it as a
+  diagnostic, and caches the reading for 30 s because the probe is a spawn: `footprint -p <pid>`
+  on macOS (78 ms; its headline matched `vmmap` exactly, 122 MB against 121.6 MB), `Pss` from
+  `/proc/self/smaps_rollup` on Linux with `VmRSS` as the fallback, and the runtime's own number
+  on Windows. `GET /api/health` therefore carries `memory.footprintMB`; a number like
+  "kabmo serve uses 1 GB" is usually the first one, not the second.
 
 ## Where to read next
 
