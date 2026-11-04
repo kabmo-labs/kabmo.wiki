@@ -1,6 +1,6 @@
 # Kabmo wiki
 
-Kabmo is the browser console and diagnostic workbench for
+Kabmo is the web console and diagnostic workbench for
 [Oh-My-Pi](https://github.com/can1357/oh-my-pi) (`omp`) agent sessions: it reads omp's own session
 JSONL, project registry, config and subagent transcripts, folds them into one live view, and writes
 back through omp's RPC mode.

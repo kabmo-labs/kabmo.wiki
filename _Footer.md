@@ -1,1 +1,1 @@
-Kabmo — browser console for Oh-My-Pi (`omp`) sessions · [README](https://github.com/kabmo-labs/kabmo#readme) · [AGENTS.md](https://github.com/kabmo-labs/kabmo/blob/main/AGENTS.md) · [Issues](https://github.com/kabmo-labs/kabmo/issues)
+Kabmo — web console for Oh-My-Pi (`omp`) sessions · [README](https://github.com/kabmo-labs/kabmo#readme) · [AGENTS.md](https://github.com/kabmo-labs/kabmo/blob/main/AGENTS.md) · [Issues](https://github.com/kabmo-labs/kabmo/issues)
