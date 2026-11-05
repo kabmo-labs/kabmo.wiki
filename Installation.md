@@ -8,6 +8,19 @@ Kabmo is published to npm and runs on Bun, not Node.
 > **omp required** — every live capability (agent sessions, omp config, session state, updates)
 > shells out to the `omp` binary, so `serve` refuses to start when it is not on `PATH` (or set via
 > `KABMO_OMP_BIN`). `MOCK=true` is the only mode that runs without a real omp install.
+>
+> Kabmo never installs omp itself — `serve` means "run the server", and a download into `$HOME` is
+> not part of that. Install it first, either way:
+>
+> ```bash
+> bun install -g @oh-my-pi/pi-coding-agent   # from source, with the Bun this needs anyway
+> curl -fsSL https://omp.sh/install | sh     # omp's own installer: sha256-verified prebuilt binary
+> omp --version                              # what `kabmo doctor` will report
+> ```
+>
+> `probeOmpBin` searches `~/.local/bin` and `~/.bun/bin` as well as `PATH`, so either route is found
+> without restarting anything. On a terminal, `kabmo serve` offers the `bun install -g` route once
+> and defaults to **no**; a piped, `--json` or `--quiet` run is never asked.
 
 ```bash
 bun add -g @kabmo-labs/kabmo   # puts the `kabmo` command on your PATH
@@ -65,7 +78,8 @@ serving that console, and reloads the page once the replacement answers on the s
 | `update` | Install the latest version from npm, then restart the instance it started |
 | `stop` | Stop the instances the CLI started — `--port`/`--all` to stop any |
 | `restart` | Stop, then start again — leaving servers started from source alone |
-| `status` | Report whether an instance is running |
+| `status` | Report whether an instance is running, and whether `omp` resolves |
+| `doctor` | Diagnose this install read-only: omp binary and version, latest release, Bun, data paths, install method |
 | `logs` | Print or follow the server log |
 | `plugin` | Build, type, scaffold or list panel plugins |
 
@@ -89,6 +103,25 @@ serving that console, and reloads the page once the replacement answers on the s
 | `--no-restart` | Do not restart a running instance after updating |
 | `-f, --follow` / `-n, --lines <count>` | Tail the log, optionally from a line count |
 | `--json` / `-q, --quiet` | Machine-readable output / suppress non-essential output |
+
+## Diagnosing an install
+
+`kabmo doctor` is read-only: it resolves paths, asks `omp --version`, reads one npm document and
+lists live instances — it never opens the database (opening **creates** the file), spawns a server or
+writes a login entry.
+
+```bash
+kabmo doctor            # human table
+kabmo doctor --json     # the same facts, machine-readable
+```
+
+Exit code `1` means Kabmo genuinely cannot run: no resolvable `omp`, or one whose version cannot be
+read. A registry outage (`latest: null`) and an unwritten `db.sqlite` are notes, not failures — an
+air-gapped install is still a working install, and `MOCK=true` is healthy without a binary at all.
+
+The install commands themselves live in one module (`src/server/lib/omp/core/install-hint.ts`) and
+every surface that prints a remedy reads it — the `serve` refusal, `--help`, `status` and `doctor`.
+Four copies drifted into three different answers once; a suite pins both routes now.
 
 ## Tray icon and start at login
 
