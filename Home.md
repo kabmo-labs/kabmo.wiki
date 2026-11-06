@@ -36,6 +36,7 @@ history behind each rule, which is the part that stops it being undone.
 | [Desktop integration](Desktop-Integration) | tray and login entry, documents opened from the OS |
 | [Workspace panels](Workspace-Panels) | shared repo scope, source control, worktrees, search, the panel kit |
 | [Providers](Providers) | provider settings, models, dialects, usage, web icons and marks |
+| [Harnesses](Harnesses) | the agents behind a chat: ACP vs RPC, the model-dropdown tab, the sidebar mark, probed capabilities |
 | [Tool panels](Tool-Panels) | command runner, ask dialog, approval gate, todo, wiki |
 
 ## Shipping it

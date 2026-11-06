@@ -14,6 +14,7 @@
 - [Desktop integration](Desktop-Integration)
 - [Workspace panels](Workspace-Panels)
 - [Providers](Providers)
+- [Harnesses](Harnesses)
 - [Tool panels](Tool-Panels)
 
 **Shipping it**
