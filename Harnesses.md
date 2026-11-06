@@ -346,7 +346,8 @@ the slack.
 The action cell is an **icon, only when a newer version exists**. A permanent
 "Update" label claims work that does not exist, and a copy chip for every vendor
 command turned the column into prose — so the label moved to `aria-label`/`title`
-and the row goes quiet otherwise.
+and the row goes quiet otherwise. The glyph is `lucide-download`: the press
+installs something, and `ArrowUpRight` read as "open this elsewhere".
 
 ### Two reported defects, and what each one actually was
 
@@ -390,7 +391,7 @@ what the row may say:
 
 | Kind | Meaning | Row shows |
 |---|---|---|
-| `npm` | published on npm; the number IS the install target | `current → latest` + **Update** |
+| `npm` | published on npm; the number IS the install target | `current → latest` + a **download** icon |
 | `self` | the CLI updates itself (`opencode upgrade`, `cmd update`) | the **command**, copyable — Kabmo must not install behind the vendor's launcher |
 | `own` | a vendor installer owns it (`agy`, `cursor-agent`) | the command; the route REFUSES to run it |
 
@@ -413,6 +414,50 @@ fabricated comparison. The pair is shown on the adapter's own line instead.
 `@agentclientprotocol/claude-agent-acp` — measured as "0.100.0 → 2.1.318" with an
 Update button, a comparison across two unrelated number lines. Numbers that look
 comparable but are not are worse than a dash.
+
+### An adapter is TWO installs, and one press moves only the halves that are behind
+
+`claude` is not one package: it is the npm ACP adapter
+(`@agentclientprotocol/claude-agent-acp`, the number `initialize` reports) sitting
+on top of the `claude` CLI (its own `--version`, its own `claude update`). The two
+move independently — measured on this machine: adapter `0.100.0` under CLI
+`2.1.318` — so the route reports them separately and the update decides per part:
+
+- `agent` — the adapter's probe version and its package's latest;
+- `cli` — the CLI's `--version` and the latest of its own npm package, which the
+  facts table names (`cli.pkg`). Without that package the CLI line can only report
+  what is installed, because Kabmo has no registry number to compare — and the
+  planner then never plans it. Only `claude` carries both (`claude update` plus
+  `@anthropic-ai/claude-code`); `codex` and `pi` name no CLI updater, so their CLI
+  line is report-only.
+
+`planHarnessUpdate` (`src/shared/lib/harness/update-plan.ts`) is the decision, kept
+pure so it can be tested without spawning:
+
+| State | Commands run |
+|---|---|
+| both behind | `npm install -g <adapter>@<latest>` then `claude update` |
+| only the CLI behind | `claude update` |
+| only the adapter behind | the npm install alone |
+| neither | nothing — the answer is "already up to date" |
+
+The first shape ran BOTH unconditionally, which reinstalled an adapter that was
+already current and reported "updated to 0.101.0" about a version that never
+moved. A part whose latest version Kabmo cannot read is never planned: it cannot
+claim the part is behind. A row with no probe still plans the adapter install — a
+press there means "make this install current" — and the outcome says plainly that
+nothing could be compared instead of claiming it is current.
+
+`updateAvailable` on the row is the UNION of the parts, so the button appears when
+either half can move; the accessible name names each part and its target
+(`Update claude to adapter 0.102.0 + Claude Code 2.1.400`), because one press
+running two installs must not read as one. The action icon is a **download**
+(`lucide-download`); it used to be `ArrowUpRight`, which reads as "open this
+elsewhere" next to a version number.
+
+After a successful run the cached probe AND the cached CLI `--version` are
+forgotten (`forgetProbe`, `forgetCliVersion`), or the row keeps quoting the
+pre-update number for the rest of the ten-minute TTL.
 
 **A dash is a real answer.** `updateAvailable` needs BOTH numbers; one missing
 shows `—` with the reason, never "up to date". A row with no probe has no running
