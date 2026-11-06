@@ -547,7 +547,7 @@ each vendor's own reference and, where possible, the installed binary:
 | opencode **and** opencode2 | `$XDG_CONFIG_HOME/opencode/opencode.json` | `provider` | JSON |
 | codex | `~/.codex/config.toml` | `model_providers` | TOML |
 | pi | `~/.pi/agent/models.json` | `providers` | JSON |
-| kimi | `~/.kimi/config.toml` | `providers` | TOML |
+| kimi | `~/.kimi-code/config.toml` (kimi-code; `KIMI_CODE_HOME` moves it) | `providers` + `models` | TOML |
 | qwen | `~/.qwen/settings.json` | `modelProviders` | JSON (array per protocol) |
 | command-code | `~/.commandcode/providers.json` | `providers` | agent-managed, read-only |
 | minimax | `mcode`'s own BYOK store | — | agent-managed, read-only |
@@ -586,6 +586,67 @@ exists because a verification run of this feature wrote into the developer's rea
 reassigned was fine, while a real server started for a browser check was not. The
 damage was reverted by removing exactly the injected entries; the guard is at the
 one place that writes.
+
+### Add and import a provider per harness
+
+Two actions on one landing path (`routes/harness/import-action.ts` → `applyProvider`):
+
+| Action | Where the endpoint comes from | Where the key comes from |
+|---|---|---|
+| **import** | another agent's registry row | the SOURCE file, read in the request that writes |
+| **add** | typed into the card | typed into the card |
+
+Everything after that is shared, so "copy" and "type" cannot drift:
+
+1. **The endpoint is PROBED first** (`provider-probe.server.ts`) — one unauthenticated request per protocol. An empty JSON body is enough because every one of these APIs rejects a body it cannot parse before it looks at a credential: `/v1/messages` → 400 `invalid Anthropic request JSON`, `/v1/chat/completions` → 400 `invalid JSON: missing field model`, `/v1/responses` → 400, `/v1beta/models` → 200 list. 404/405 and an HTML error page mean the route is absent. Measured on `kenari.id`: chat + responses + anthropic answer, the Gemini listing is a 404 HTML page.
+2. **The protocol is chosen from the measurement, not the declaration.** Measured: omp's `models.yml` calls `kenari` `openai-completions`, and the same host answers Anthropic Messages — which is the whole reason "import kenari from omp into Claude Code" works and writing its declared dialect there would fail every request.
+3. **A protocol neither side has is REFUSED by name**, including what the endpoint answered. A probe that reached the host is EVIDENCE: when it answers nothing the target speaks, the answer is no — an earlier version fell back to "the target has only one protocol, so use it" and would have written a Chat gateway into Responses-only codex.
+4. **The write lands where that agent reads it**: the registry (with its own dialect spelling) or, for an `environment` harness, the vendor variables at the **host root** — measured, `ANTHROPIC_BASE_URL=https://kenari.id/v1` made Claude Code request `/v1/v1/messages` and answer an empty turn.
+
+**CUSTOM only, in both directions.** `shared/lib/models/provider/vendors.ts` is the census (omp 18.3.0's `KnownProvider` plus each agent's reserved ids), the list filters with it and the writer refuses anyway: copying `anthropic` into codex writes an override of codex's OWN built-in provider instead of adding a gateway.
+
+**Per-provider credential variable names.** codex's `env_key` and qwen's `envKey` hold a NAME. A fixed `OPENAI_API_KEY` meant two providers added to qwen both wrote it, so the second silently re-pointed the first at a different key; the name is now derived from the provider id (`KENARI_ID_API_KEY`) and the value is written into the harness env (or qwen's `env` block) — measured: two gateways, two names, two values.
+
+**A provider with no models SAYS so.** Measured: omp serves zero rows from an entry with no `models` and no `discovery`, and prints no warning. The write answers with a note instead of a bare success, and the form's hint says empty ids are only for an endpoint override.
+
+**The display name survives.** omp keys a provider by slug and prints the slug, so a card read `ui-gateway` after the form said "UI Gateway". The entry now carries `name` (accepted by omp), and both the harness reader and omp's own native reader prefer it.
+
+**The card lists what the agent already holds** (`configured`, custom only). Without it an add that wrote correctly and one that silently wrote nothing rendered the same card; it is re-read from the server after a write, because the file is the only proof.
+
+### Which CONFIGURATION fields a harness gets, measured
+
+The card used to draw the same six fields for every agent, and two of them were
+lies on most of them. The probe the card already reads answers it:
+
+| Harness | `probe.models` values | Providers | Fields shown |
+|---|---|---|---|
+| `omp-acp` | `kenari/agnes-2-5-flash:free`, … (221) | `kenari`, `kenari-jatis`, `aihub-brisnets-jatis` | launch, Provider, model, thinking, mode, env |
+| `claude` | `default`, `opus`, `sonnet`, `haiku`, `claude-fable-5[1m]` (5) | **none** | launch, model, env |
+| `codex` (unauthenticated) | none published | none | launch, model, env |
+
+`shared/lib/harness/config-fields.ts` is the rule, pure and probe-injected:
+
+- **The Provider field exists only where the agent publishes `provider/model`
+  selectors.** `claude` publishes bare names, so its picker could never populate
+  and its model list never narrowed by it. A provider already STORED keeps the
+  field visible even with no probe — hiding a value the config holds is how a form
+  silently rewrites it.
+- **Thinking and mode appear only when the probe published a ladder.** The old
+  free-text fallback invited a value the agent rejects, and "Empty leaves the agent
+  on its own effort" was shown on agents that have no such selector at all.
+- **The Environment box speaks the agent's OWN variables.** Claude Code gets
+  `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_MODEL`; Antigravity
+  gets `GOOGLE_GEMINI_BASE_URL` / `GEMINI_API_KEY`. It used to hint
+  `GEMINI_API_KEY` on a Claude Code card — an instruction that cannot work. A
+  registry harness says where its providers actually live
+  (`.codex/config.toml`), and `cursor` says the launch line is the whole surface.
+- **The launch hint names that agent's own install line**, and the model
+  placeholder is `provider/model` only where selectors are the shape.
+
+Verified in the browser at 1440: `claude` renders launch / model / env with the
+ANTHROPIC names and no provider picker; `omp-acp` (probed, 221 models) renders
+launch / Provider (`commandcode`) / model / thinking ("7 levels") / mode
+("2 modes") / env, plus its registry panel.
 
 ### Per-harness config: provider, defaults, launch line, env
 

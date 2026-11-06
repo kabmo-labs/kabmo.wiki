@@ -122,6 +122,37 @@
 
 - **The editor's document cache is bounded by BYTES, not only by tab count.** `MAX_CACHED` (12 states) bounds the number of tabs, and that is not a memory bound: a text file's ceiling is 32 MiB, so twelve of them is up to 384 MB of document text plus CodeMirror's rope and each tab's undo history, which holds whole-document snapshots. `MAX_CACHED_CHARS` (8 MiB) drops the least recently used document past the budget even while the count is under the tab bound, and the document being opened is never the one dropped — losing an OPEN tab's history is the exact failure the cache exists to prevent.
 
+### A picker over a long list is SEARCHABLE, and still a listbox
+
+A native `<select>` is the right control for five options and the wrong one for two hundred.
+Measured: `omp (ACP)` publishes 97 models through `/api/harness` (221 on the vendor's own list),
+and the OS popup showed them as one scroll box with no filter — while the stored value
+(`provider/model`) is not what a reader should have to read back.
+
+`common/search-select/` is that control: a `role="combobox"` trigger, a portalled listbox
+(`AnchoredMenu`, so a settings card's scroller cannot clip it), and a filter row.
+
+Four rules, each one a failure a hand-rolled listbox usually ships:
+
+- **The trigger shows the LABEL, not the value.** `command-code/claude-sonnet-5` reads
+  "Claude Sonnet 5"; the raw selector lives in the row's second line.
+- **The empty value is a ROW.** "Agent default", "omp default", "Session model" are real
+  choices — how an override is removed — so they are the first row and stay in the list
+  whatever the filter says.
+- **A value the list no longer holds stays visible** as `(not listed)` / `(not in catalog)`,
+  directly under the empty row. Dropping it made the control show a different value than the
+  config held, and the next edit wrote that one over it.
+- **Arrow keys walk the FILTERED rows**, so Enter cannot commit a row the reader is no longer
+  looking at. The handler lives on the panel, not the rows: focus is in the search input.
+
+Where it is used: the harness card's provider/model/thinking/mode fields, the model-role rows,
+an agent's model override, the goal audit model. Short enumerations (scope, kind, keybinding)
+stay native `<select>`: a two-option list has nothing to search.
+
+Pinned by `common/search-select/search-select.test.tsx` (filtering, keyboard, Escape/outside
+close, stale value) and `omp-settings/role-picker.test-util.ts` (the portalled listbox is not a
+descendant of the mounted container, so every role test drives it through one helper).
+
 ### Desktop shells — the file panel behind `<input type="file">`
 
 - **A `WKWebView` with no `uiDelegate` cancels every file input.** WebKit documents it: "If you do not implement this method on macOS, the web view will behave as if the user selected the Cancel button." The macOS shell implemented `WKNavigationDelegate` only, so the composer's attach button and Settings → Projects' **Upload image** did nothing in the packaged app while working in a browser tab — silent, unlogged, and invisible from every test that drives the page over HTTP. `AppDelegate` now conforms to `WKUIDelegate`, sets `webView.uiDelegate = self`, and answers `runOpenPanelWithParameters` with `presentUploadPanel` (`packages/macos/Sources/KabmoDesktop/FilePanels.swift`).
