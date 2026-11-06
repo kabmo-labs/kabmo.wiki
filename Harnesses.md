@@ -70,6 +70,9 @@ per-session seam.
 | launch table + session spawn | `src/server/lib/harness/launch.ts`, `spawn.server.ts` |
 | capability model | `src/server/lib/harness/capabilities.ts` |
 | the ACP client | `src/server/lib/harness/acp/` |
+| the open chat's harness + the pending pick | `src/client/hooks/chat/timeline/session-harness.ts` |
+| the harness a spawn answered (before the sidebar row) | `src/client/hooks/chat/timeline/spawn-harness.ts` |
+| the mark on a run (indicator + answer footer) | `src/client/components/workspace/chat-timeline/RunMark.tsx` |
 | discovery + probe route | `src/server/routes/harness/root.ts` |
 | Settings → Harnesses | `src/client/components/settings/categories/HarnessSettings.tsx` |
 
@@ -180,7 +183,15 @@ The mark reads its id from `harness_sessions`, the table a spawn writes and
   "Show more" (measured).
 
 An omp row is persisted too (its resume id lives there), which is why the ACP
-listing filters `harness <> 'omp-rpc'`; without it one chat would draw two rows.
+listing carries `harness <> 'omp-rpc'` in its SQL. That is a cheap PRE-FILTER,
+not the rule: `omp-acp` is omp over the Agent Client Protocol — the same binary,
+writing the same JSONL store — so its chats are found by the scan *and* recorded
+in this table, and the filter let both through. Measured on a real id
+(`01a1af9c-…`): two sidebar rows, `Halo` from the scan and `Untitled` from the
+record. **One chat, one row is enforced where the two lists MERGE**
+(`sidebar-data.server.ts`): a recorded row whose id the scan already listed is
+dropped, keeping the scan's row because it carries the real title and
+timestamps. That rule holds for any future agent that writes a session file.
 The client's placeholder id (`__new__<uuid>`) is never persisted: it is an alias
 in the live registry, not a session, and storing it listed the chat twice.
 
@@ -240,18 +251,143 @@ svg, the overview draws none, the generic glyph is GONE (not merely accompanied)
 `opencode` and `opencode2` share one vendor key, and the slot is what holds the
 column.
 
-### The tab strip's mark is larger, and has its own size
+### A tab is the MARK, and the two omp surfaces differ by colour
 
-`HARNESS_GLYPH_SIZE` is `{ compact: 12, touch: 13, tab: 14 }`. The tab gets its
+A harness tab draws no label. Three to five tabs share one strip, and the names
+(`claude`, `deepseek-harness`, `omp (ACP)`) spent the strip's width restating what
+the vendor's own mark already says. The consequence is that the mark now carries
+the accessible name (`aria-label` is the harness's label), the reason a tab is
+unavailable moved into `title` + `aria-description` — see the next section, which
+is where that turned out to be broken — and a blocked tab is dimmed with OPACITY,
+because the colour mode paints it a brand hue that no `text-ink/35` can outrank:
+a hue-only mute left an unavailable agent looking as ready as the one beside it.
+
+`HARNESS_GLYPH_SIZE` is `{ compact: 12, touch: 13, tab: 18 }`. The tab gets its
 own entry rather than reusing `touch`: reusing it would mean growing the sidebar
 silently shrinks the composer's tabs, and the two are not the same kind of
-surface — a session row is a dense list, the tab strip is a primary control with
-three to five visible tabs.
+surface — a session row is a dense list, the tab strip is a primary control whose
+mark IS the target.
 
-It is larger than the label's nominal size on purpose. Every mark is drawn inside
-a 24px viewBox with padding (omp's is 64x64), so equal pixel numbers are not equal
-ink — a 12px glyph beside 12px text reads smaller than the text. Measured after
-the change: 14px glyph, `text-xs` (12px) label, 28px tab, 33px strip.
+**`size` is measured against the INK, not the source viewport.** Reported as "the
+icons look different sizes". They were: every mark is drawn at one `size`, but a
+brand's viewport is not a brand's mark. Measured with `getBBox()` across the
+twelve shipped marks — omp draws a `36x40` mark inside its `64x64` art (62.5% of
+the height) while codex, command-code and qwen fill all of `24x24`. At an 18px
+tab that was **11px of omp ink beside 18px of codex**. So `HarnessBrandGlyph`
+carries the measured `ink` box and `HarnessGlyph` renders `viewBox={ink}`: one
+`size` now paints the same mark height for every brand (measured after: omp
+`16.2x18` ink, codex `18x18`, claude `18x11.3` — same nominal height, each brand's
+own shape kept by `preserveAspectRatio`). The box is measured, never derived, and
+`harness-glyph.test.ts` pins three of them.
+
+**One brand, two surfaces, two colours.** omp publishes one logo, and
+`HARNESS_BRAND_COLORS` is keyed by it — so `omp-rpc` and `omp-acp` drew the same
+purple. That was correct while the word "omp (ACP)" sat beside the mark and is a
+defect the moment the mark is the whole tab: two identical glyphs naming two
+different transports. The glyph therefore also carries `data-harness-id` (the
+harness) beside `data-harness` (the brand), and
+`HARNESS_SURFACE_COLORS` paints the id: purple `#9b4dff` for RPC, red `#dc2626`
+for ACP. The surface rules are emitted AFTER the brand rows — same specificity, so
+order is what lets the override win — and both values go through `legiblePair` so
+each variant clears the 3:1 non-text floor on every shipped palette.
+
+Pinned by `harness-tabs.test.tsx` (empty `textContent`, `aria-label` carries the
+name, 18px mark, dimmed blocked tab), `harness-glyph.test.ts` (the measured
+`viewBox` crop and `data-harness-id` on the svg), `icon-paint-harness.test.ts`
+(the two surfaces differ, the surface rule follows the brand rows, the tab strip
+keeps both hues in monochrome) and `brand-color.test.ts` (both variants clear the
+floor).
+
+### A tab that cannot be pressed still has to EXPLAIN itself
+
+Four measured defects, three of which made the reason unreachable:
+
+1. **`disabled` swallows the tooltip and the click.** In Chromium a `<button
+   disabled>` never shows its `title` — the one thing a blocked tab exists to say
+   — and never delivers a click, so `onFix` could not fire either
+   (`elementFromPoint` on the tab answered the tab, and the handler ran 0 times).
+   The tab therefore uses `aria-disabled`, stays focusable, and keeps its handler.
+2. **A nested `title` wins.** `HarnessGlyph` sets `title="Session runs on claude"`
+   on its own `<span>`, and that span is INSIDE the tab button — the browser shows
+   the innermost title, so a locked tab announced the generic sentence and never
+   the explanation one level up. That is the reported "tooltip tidak informatif".
+   Inside a named control the mark is drawn with `decorative`: no `title`, no
+   `role="img"`, no `aria-label`.
+3. **`cursor-help` is a QUESTION MARK.** Reported as "kenapa ada icon tanda tanya
+   ketika hover" — on macOS the help cursor *is* an arrow with a `?`, which read
+   as a stray icon over an icon-only tab. Three states now, each earned:
+   `pointer` where a press selects (or opens that agent's settings), `not-allowed`
+   where the chat already runs on another agent and a press cannot switch
+   anything (the state most tabs are in once a transcript exists — reported from
+   use as "kasih tanda larangan"), and `default` on the current selection, which
+   is not a refusal.
+4. **A missing install was blamed for an auth failure.** Measured in the running
+   picker: `codex` was blocked with `Authentication required` and the tab
+   appended `npm i -g @agentclientprotocol/codex-acp` — advising a user to install
+   a program that had just replied. `harnessBlock()` now separates the REASON from
+   the FIX: a probe refusal carries no install hint (the binary ran, and its own
+   sentence names the command), while a harness that never launched carries one.
+   Pressing a blocked tab opens THAT agent's settings page (`omp:open-settings`
+   with `harnessCategoryId`), because login and install are both fixed there; it
+   used to re-probe and `console.warn` the answer into devtools.
+
+The sentence itself names the OWNER. "Start a new chat to use claude" was true
+and useless — it never said which agent already held the chat, so a lock could
+not be told from a mistake:
+
+- blocked → `<label>: <agent's words>` (+ `— install: …` only when nothing launched);
+- chat already started → `Cannot switch to <label>: this chat already started on
+  <owner>. Start a new chat to use <label>.`;
+- the tab IS the owner → `<label> is the agent this chat already started on.`;
+- otherwise → `<label> · <agent name> <version>` from the probe.
+
+The same sentence is the accessible one: `title` for the pointer and
+`aria-description` for the keyboard path, so screen readers cannot hear "claude,
+tab, dimmed" with no reason. Both come from one call, so they cannot drift.
+
+### A pick on a pending chat has to be WRITTEN and RENDERED
+
+Reported as "I sent with the opencode harness and it was processed by omp".
+
+Two independent gaps, and both had to be closed for one click to work:
+
+1. **The composer was never handed the harness.** `PendingChatView` and
+   `EmptyWorkspacePrompt` — the branch every `new-…` chat renders through — had
+   no `harness` / `onSelectHarness` props at all, so `ModelDropdown`'s tab strip
+   changed only its OWN `viewHarness` state. `pendingHarnessRef` stayed null,
+   `send.ts` omitted the field, and `routes/agent/new.ts` fell back to its
+   documented default: `'omp-rpc'`. The tab LOOKED switched, which is what made
+   it read as the server ignoring the pick.
+2. **The pick lived only in a ref.** Even once wired, a ref cannot re-render, so
+   the strip could not show the choice it had just recorded. `useSessionHarness`
+   now keeps the pick in state as well, keyed by the chat it was made on (a
+   second `new-…` chat must not inherit the first one's harness), and writes the
+   ref in the same call.
+
+The tab strip's own view is deliberately NOT the source: `harness` is a SPAWN
+property that decides the transport, the model list and every capability, so it
+has one owner per chat — the sidebar row once spawned, the pick before that.
+
+### The run's mark names the agent, and the spawn's answer covers the gap
+
+The generating indicator and the AI answer footer both hardcoded lucide's `Bot`.
+On an `opencode` or `claude` chat that is a false claim in the one row the user
+watches while waiting, so both now draw the harness's own brand mark through one
+component (`RunMark.tsx`); an unknown or absent harness still falls back to the
+robot rather than an empty badge.
+
+The source is the sidebar row, which is written at spawn — so a fresh chat has
+no harness for the first seconds. `spawn-harness.ts` records what the SERVER
+answered with (`new.ts` returns `harness` on the ACP branch and omits it for
+RPC, which means omp), and `useSessionHarness` reads it in that window. The
+answer is used rather than the request, so a pick the server refused can never
+be reported as the agent running the chat.
+
+The badge is an INVERTED surface (`bg-ink` + `text-canvas`), so the mark passes
+`inherit` and the colour mode's `.bg-ink svg[data-harness] { color:
+currentColor }` rule keeps it on that foreground. Without it an `opencode` mark
+(brand `#000000`) or a `claude` one (`#D97757`) painted its brand hue on a fill
+that already IS the palette's foreground — invisible in one of the two themes.
 
 ### Brand chroma rides the icon-paint rule
 
@@ -260,6 +396,10 @@ family in the one `color:` rule:
 `svg.lucide, svg[data-provider], svg[data-file-brand], svg[data-harness]`.
 `legiblePair` derives the dark variant from the brand's own hex, so a harness
 with no published colour stays ink instead of inventing a hue.
+
+`HARNESS_SURFACE_COLORS` is the layer above it, keyed by `data-harness-id`, for
+the one case the brand table structurally cannot express: a vendor whose two
+harnesses share one logo. See "A tab is the MARK" for the measured reason.
 
 ### The catalog is ONE store, shared by the picker and the settings page
 
@@ -494,27 +634,47 @@ configured default model against the probed model list, and after a restart that
 list was empty, so the default silently fell through to the agent's own
 preference.
 
-`probedAt` still governs freshness: a row older than `PROBE_TTL_MS` (30 min) is
-read as ABSENT, because an update may have replaced the binary the probe
-described. `forgetProbe` clears both layers, which is what a changed launch
-command or env does — those are what a probe measured.
+`probedAt` AGES a probe; it must not DELETE it. A row older than `PROBE_TTL_MS`
+(30 min) used to be read as absent, which reproduced the same reported bug by a
+second route: probe a harness, come back an hour later, and the card said
+`not probed` while `harness_probes` still held the answer. Measured on a cold
+process against the real database — `omp-acp` at 17 minutes answered, `claude`
+at 61 minutes read as absent — so "re-probe after every restart" was still the
+user's experience even though the row had survived the restart.
+
+A stored record is now always returned and carries `stale: true` once it is past
+the TTL. The card shows the answer WITH its age (`ready (aged)`, "checked 1h
+ago · re-check for a current version") instead of forgetting it.
+
+The two gates differ on purpose, and that split is the point:
+
+- **showing** an old answer is honest, so the catalog returns it;
+- **acting** on one is not, so `harnessProbeModels` — the read the SPAWN uses to
+  resolve a configured default model — still refuses a record past the TTL. A
+  model the agent dropped in the meantime would fail at the first prompt.
+
+The real invalidators are the ones that change what was measured: a launch line
+or env edit (`forgetProbe` via `probeInvalidatedBy`) and an install
+(`routes/harness/update.ts`).
 
 Pinned by `probe-cache.server.test.ts`, whose cases empty the memory map to
 simulate a restart (the only thing a restart changes): the record survives, the
 catalog is read back in one call, the spawn still finds its models, `forgetProbe`
-really deletes, a stale row is absent, and a re-probe replaces rather than piles
-up.
+really deletes, an aged record is returned and labelled, an aged record is NOT
+used to pick a spawn model, and a re-probe replaces rather than piles up.
 
 ### Probing spawns an agent, so it never happens on a page load
 
-`GET /api/harness` answers from the cache (30 min TTL, on `globalThis` for the
-`bun --hot` reason); `?probe=<id>` spawns exactly one. The settings page has an
-explicit **Check status** button, which is also what makes the capability rows
-honest: they render FROM the probe, never from a hardcoded table.
+`GET /api/harness` answers from the cache (30 min TTL before a record is labelled
+`stale`, memory on `globalThis` over the disk row for the `bun --hot` reason);
+`?probe=<id>` spawns exactly one, and so does switching an agent ON when its
+launch command is resolvable. The page has an explicit **Check status** button,
+which is also what makes the capability rows honest: they render FROM the probe,
+never from a hardcoded table.
 
 ---
 
-### One settings PAGE per harness
+### One settings PAGE per harness, and a SWITCH that decides the roster
 
 The sidebar's HARNESSES group holds an overview (`harness-index`) followed by one
 entry per agent. Ids are DYNAMIC — `harness:claude`, from
@@ -525,16 +685,48 @@ The union accepts `` `harness:${string}` `` for that reason.
 
 A single-harness page renders the SAME card the overview draws, with
 `HarnessSettings only={id}`. A second renderer for one agent is how the two views
-start disagreeing about what that agent can do. The overview keeps what a
-per-agent page cannot show: the status tally and the install hint for an agent
-that is not installed at all.
+start disagreeing about what that agent can do.
 
-The built-in transport (`omp` over RPC) gets no page — nothing to install, probe
-or configure, so its only content would be "this is built in".
+**The overview is a ROSTER, not twelve cards.** It used to be one full card per
+agent — capabilities, config form, provider panel each — which turned "which
+agents do I run here?" into a page you scroll. It is now one row per agent with a
+switch, its live status, a `Check` button when it is on, and a link to its page.
 
-Pinned by `menu.test.ts`: the id round-trip, the overview first, no page for the
-built-in transport, and — the one that catches a page existing but being
-unreachable — every menu entry present in `SETTINGS_CATEGORIES`.
+`omp_harness_disabled` (one `app_settings` row) holds the SWITCHED-OFF ids:
+
+- **the DISABLED list is stored, not the enabled one.** An adapter added by a
+  later Kabmo update must arrive ON. Storing "what the user had enabled" would
+  freeze the roster on the day they first opened Settings, and a new agent would
+  silently never appear.
+- **an empty list is the default**, so the row is DELETED when nothing is off —
+  same rule as an all-empty harness config.
+- **the built-in transport has no switch**: `omp` over RPC is the path this app
+  IS, and a build with it off could run no chat. Refused with a 400, not silently
+  ignored.
+- **a switched-off agent leaves the DRAWER and the composer's model PICKER**,
+  but not the All Harnesses page — that page always lists every agent, because it
+  is the only place one can be switched back on. It also keeps its catalog entry,
+  since a session row must still say which transport ran it.
+- **the agent owning an open chat is never removed from the picker**, so an
+  existing conversation can still name the harness that produced it
+  (`pickerHarnesses`).
+
+**Switching ON is a roster decision and ALWAYS succeeds** — including for an
+agent that is not installed. The user may want the tab present before installing
+the binary; refusing made the switch look broken (reported). The probe is
+therefore a BONUS with two guards: it runs only when the launch command is
+actually resolvable (`commandAvailable` — no spawn for a missing binary), and a
+failure for any other reason is caught so it cannot undo a roster write the
+database already holds. The response says `probed: false` when nothing was
+measured, so the UI can tell "on, not checked" from "on, and here is its answer".
+
+Pinned by `menu.test.ts` (the id round-trip, the overview first, no page for the
+built-in transport, and every menu entry present in `SETTINGS_CATEGORIES`),
+`groups.test.tsx` (a switched-off harness has no drawer row and comes back when
+re-enabled, while its neighbours stay), `enabled.test.ts` /
+`enabled.server.test.ts` (the stored list, the retired-id drop, the built-in
+refusal, deletion when empty), `toggle.test.ts` (**enable succeeds with the binary
+absent and spawns nothing**), and `harness-models.test.ts` (`pickerHarnesses`).
 
 ### Providers: WHERE each agent keeps them, measured
 
@@ -677,6 +869,50 @@ setting: there is no Kabmo-side model routing for an ACP agent.
 version dropped the probe on EVERY save, which collapsed the provider/model
 pickers back into free-text fields the moment a default was stored — measured:
 probe `command-code` (96 models, dropdown populated), press Save, dropdowns gone.
+
+### Stop: a notification nobody answers, and the turn that must not race it
+
+Three separate defects made the Stop button do nothing on an ACP harness, and
+each one was invisible in a different way:
+
+1. **`session/cancel` was never sent.** It is a JSON-RPC *notification*, so
+   nothing awaits it and a failure to write it is silent. `AcpProcess.cancel`
+   passed `this.notify` — a plain method — into `verbs.cancel`, which loses the
+   receiver: the throw was `undefined is not an object (evaluating 'this.write')`
+   and the route answered `500` while the turn kept running. `notify` is now an
+   arrow field, like `call` beside it, and `client.test.ts` asserts the frame on a
+   real pipe (an echoing child) rather than a stubbed `write`, which would have
+   hidden exactly this.
+2. **A failed abort counted as a stop.** `stopAgentSession` returned `true` for
+   *any* HTTP answer, so the 500 above suppressed the `force_reset` escalation
+   it exists to trigger. It now requires `res.ok`; a failed or dropped request
+   escalates.
+3. **The turn's flags were cleared by hand, and only half of them.** The abort
+   branch set `isPromptRunning = false` and left `isStreaming` up, so a session
+   whose agent never answered stayed "already processing" forever. `cancelTurn`
+   now closes the turn itself (`finishTurn({stopReason:'cancelled'})`): the open
+   message is flushed, abandoned tool cards are failed, and the terminal
+   `agent_end` is emitted once — by that close, not by a hand-built frame beside
+   it.
+
+**omp does answer the cancel** (measured with a raw stdio client: `session/cancel`
+4.3 s into a turn → `{"stopReason":"cancelled"}` immediately). What is easy to get
+wrong afterwards is the *next* turn: ACP has no queue, and a second
+`session/prompt` while one is open cancels the first. Kabmo sent it 1 s after the
+stop and the agent persisted the new user row and never answered it — every later
+send then failed as "already processing". Turns are now chained behind the
+outstanding request, and `abandonPrompt` settles it locally, because the agent's
+own reply is not something the next turn can wait for.
+
+Frames are also dropped when no turn is open (`openTurn === null`): after a stop,
+omp keeps emitting chunks for work nobody is watching, and forwarding them
+reopened the assistant message the client had already finalized.
+
+Verified end to end against a scripted ACP agent over a real pipe: turn 1
+`end_turn`; stop mid-turn → exactly one terminal `cancelled` frame, `isRunning()`
+false, zero frames afterwards; turn 3 streams normally. A deliberate
+`destroyAndWait` no longer reports itself as "the agent exited" (`closing`), since
+`force_reset` is now the user-requested path.
 
 ## Settings → Harnesses, in its own sidebar group
 
