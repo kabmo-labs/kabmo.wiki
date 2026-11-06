@@ -6,8 +6,8 @@ dropdown as a tab, beside the session name in the sidebar, and as a section in
 Settings.
 
 The full measured design — every capability per agent, the frame mapper, the
-data model, the build order — lives in [`docs/harness-ui-design.md`](https://github.com/kabmo-labs/kabmo/blob/main/docs/harness-ui-design.md)
-and [`docs/multi-harness-research.md`](https://github.com/kabmo-labs/kabmo/blob/main/docs/multi-harness-research.md).
+data model, the build order — lives in [`docs/milestones/M17-harnesses-design.md`](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M17-harnesses-design.md)
+and [`docs/milestones/M16-harnesses-research.md`](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M16-harnesses-research.md).
 This page is the map of how the shipped code is arranged, and why.
 
 ---

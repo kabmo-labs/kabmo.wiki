@@ -47,6 +47,12 @@ history behind each rule, which is the part that stops it being undone.
 | [Releases and workflows](Releases-and-Workflows) | commit types, changelog policy, package releases, shell releases, the review bot |
 | [Codebase rules](Codebase-Rules) | the 350-line ceiling, folder and import conventions, verification gates, layout math |
 
+## History
+
+| Page | What it covers |
+|---|---|
+| [Milestones](Milestones) | every planned, shipped and declined piece of work, numbered, with what still owes |
+
 ## Conventions used on these pages
 
 - Every claim is either verified or marked as inference; a rule usually names the bug it prevents
