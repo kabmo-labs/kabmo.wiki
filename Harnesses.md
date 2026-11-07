@@ -1068,7 +1068,8 @@ it is injected with the two facts it needs:
 
 | Harness | Plan | Goal | Why |
 |---|---|---|---|
-| `omp-rpc`, `omp-acp` | shown | shown | both carry the extension |
+| `omp-rpc` | shown | shown | the extension AND the goal driver run on this transport |
+| `omp-acp` | shown | hidden | the `/kabmo-mode` extension command is dispatched locally, but the goal LOOP (audit → continuation) hangs off the RPC terminal settle and its `KABMO_*` notices never reach the client |
 | another ACP agent that publishes a `plan` mode value | shown | hidden | `applyHarnessMode` maps it to the agent's own `mode` selector |
 | another ACP agent without one | hidden | hidden | nothing can express either |
 | unknown (no row, no spawn record, no pick yet) | shown | shown | the row may simply not have arrived |
@@ -1086,6 +1087,60 @@ non-omp session a mode command becomes `set_mode('plan')` / `set_mode('default')
 where the agent publishes `plan`, and is refused in words where it does not
 (`<label> has no plan mode`, `<label> has no goal mode`). Pinned by
 `mode-availability.test.ts` and the mode cases in `command.test.ts`.
+
+Goal over ACP is hidden rather than refused: `omp-acp` dispatches `/kabmo-mode`
+locally, but the loop is Kabmo's (`driveGoalAfterTurn` runs from the RPC terminal
+settle) and the extension reports its state as `ui.notify` markers, which the ACP
+adapter does not forward as a frame the client parses. Enabling it needs both
+halves wired to the ACP turn end first.
+
+## ACP composer parity, measured
+
+- **Thinking.** `probe.thinking` is the agent's `thought_level` ladder and is a
+  SESSION selector, so every ACP model row carries it (`harness-models.ts`).
+  Without that the composer disabled the picker even though
+  `set_thinking_level` → `session/set_config_option` is implemented.
+- **Plan state survives a reload.** `GET /api/sessions/:id/modes` used to answer
+  404 for every non-omp ACP chat (no omp transcript), so a plan mode the user
+  turned on came back OFF. The route now asks the live session's own `mode`
+  selector (`applyHarnessMode(…, {scope:'plan', action:'state'})`).
+- **Selector IDs, not categories.** `session/set_config_option` keys on the
+  option's `id`; the category only classifies it. The writes used the literal
+  `model`/`thinking`/`mode`, which worked only on agents whose ids happened to
+  use those words. Every write now passes `option.id`, measured against a fake
+  agent publishing `sel-model`/`sel-thinking`/`sel-mode`.
+- **Model identity on reopen.** A non-omp ACP chat has no JSONL. `/api/chat/:id`
+  now answers the live session's `get_state` model/thinking, falling back to the
+  last run's `session_stream_state` row after a restart. Before it, the composer
+  matched the session id against omp's registry, never found it, and displayed an
+  omp model over a chat running a different agent.
+- **Slash commands are the AGENT's.** `/api/settings/commands?sessionId=` returns
+  the agent's `get_commands` list even when empty; falling through to omp's
+  utility catalog offered commands from a different agent. `/api/settings/skills`
+  returns none for a live non-omp chat for the same reason. The client's
+  TUI-only refusal is scoped to `omp-rpc`/`omp-acp` — claude publishes `/clear`
+  and `/status` itself, and the omp table used to refuse them before they left
+  the composer.
+- **`@` agents are omp's.** The `@` pool drops the omp subagent rows on a
+  non-omp harness (`loadComposerItems(..., { includeAgents:false })`) and
+  `buildPromptText` leaves the token as typed: the rewrite names omp's `task`
+  tool, which those agents do not have. File mentions still translate to
+  `@path`, which remains agent-dependent — ACP's `resource_link` is the standard
+  form and is not sent yet.
+- **Tool output.** ACP nests text as `{type:"content", content:{type:"text"}}`;
+  `acpToolOutput` flattens it onto `tool_execution_start`/`update`/`end`, and the
+  shared fold now prefers that `output` over re-walking the raw envelope.
+- **Queue.** The stored model snapshot is best-effort per command: a harness with
+  no model/thinking selector used to make `set_model` throw, which aborted the
+  delivery and re-queued the user's message forever.
+- **Undo/Retry refuse on ACP.** The actions call the omp JSONL rewind endpoint;
+  a non-omp agent has no transcript, and `omp-acp`'s file is not what its live
+  ACP child reads — truncating it would leave the process on the old context.
+  The composer now answers a named refusal instead of a 404 or a silent
+  divergence.
+- **Not built:** `@file:` mentions travel as `@path` text, not ACP
+  `resource_link` blocks (agent-dependent); subagents/todos/compaction/stats
+  remain RPC-only by design.
 
 ---
 
