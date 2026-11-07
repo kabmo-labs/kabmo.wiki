@@ -195,6 +195,40 @@ timestamps. That rule holds for any future agent that writes a session file.
 The client's placeholder id (`__new__<uuid>`) is never persisted: it is an alias
 in the live registry, not a session, and storing it listed the chat twice.
 
+### A recorded chat is NAMED, not left `Untitled`
+
+`acpRowsFor` used to write a literal `title: 'Untitled'` for every row it built,
+on the argument that an ACP agent publishes no title of its own and inventing one
+would put words in its mouth. The argument was right for a chat with no content
+and wrong for every chat that has any: measured an hour after a `claude` chat's
+first prompt, its row still read `Untitled` — while the placeholder row it
+replaced (the client's `titleHint`) had shown the user's own words all along, so
+the real row was a visible REGRESSION of the placeholder.
+
+Two sources now, and `harness_sessions.title` holds whichever arrived:
+
+| Order | Source | Written by |
+|---|---|---|
+| 1 | the first prompt | `notePromptTitle`, from `dispatchCommand`'s `prompt` case — the ONE place every ACP prompt passes (a new chat's first send, a live send, a queue delivery) |
+| 2 | the agent's own title (`session_info_update`) | `noteAgentTitle` (see the note on the turn gate below) |
+
+The DISPLAY rule is the omp row's, unchanged: `deriveSessionTitle` (`shared/lib/omp/session/sidebar.ts`) is name → first message → a `New Session - <created>`
+stamp, and `sessionTitleFor` now calls the same function — two copies of that
+precedence is how one row source starts saying `Untitled` where the other says
+the first prompt. The stamp comes from the row's `created_at`, never `new
+Date()`, so a revalidation cannot re-stamp the title.
+
+`saveHarnessSessionTitleIfEmpty` is the contract that makes a first prompt safe
+to record from a path that sees EVERY prompt: a steering message, a retry or a
+queued follow-up reaches the same call with its own text and must not rename the
+chat. The agent's own title uses the unconditional writer, because it outranks
+Kabmo's guess — and the writer's inequality guard keeps an agent that re-sends
+the same title from republishing the sidebar's whole structure.
+
+Pinned by `harness/session-title.server.test.ts` (the two writers, the
+empty-title no-op, one publish per change) and the three title cases in
+`sidebar-data.harness.test.ts`, which read the row the sidebar actually draws.
+
 The mark sits **between the leading slot and the name**, at 12px compact / 13px
 touch. Measured geometry in a running build, all three layouts:
 slot `x=12`, gap `x=28`, mark `x=36`, title `x=54`.
@@ -974,11 +1008,91 @@ whole group and a spot check on one category would have passed.
 
 ---
 
+## Reopening a chat: the resume path is per TRANSPORT
+
+`POST /api/agent/:id` is Kabmo's one lazy-spawn path, and it used to have exactly
+one resume: the `.jsonl` locator. That is omp's store, so a chat on any other
+harness had no resume at all — measured on a `claude` chat after a restart, whose
+row was in the sidebar: both `prompt` and `get_state` answered
+`{"error":"Session not found"}`, because `resolveSessionPathOr404` found no file
+to hand `omp --resume`.
+
+`resumeRecordedHarnessSession` (`routes/agent/command.ts`) now reads the harness
+out of `harness_sessions` and respawns a non-omp chat on its OWN agent, passing
+the id the AGENT reported so `session/load` can restore the conversation.
+Measured after the fix, from a second instance (so nothing was live): the same
+prompt answered `{"success":true,"data":{"agentInvoked":true}}` and spawned
+`@agentclientprotocol/claude-agent-acp` as a child of that server.
+
+Three rules the code owes:
+
+- **an id no catalog harness claims spawns NOTHING.** A retired adapter must not
+  be guessed at from a stale row, so the old 404 stands.
+- **an EMPTY `agent_session_id` means "the same as ours"** (`saveHarnessSession`
+  writes it blank in exactly that case, when the agent's id equals Kabmo's), so
+  the row's own id is the value to send. Passing `''` starts a FRESH agent
+  session under this chat's id and throws the conversation away silently.
+- **`omp-acp` is excluded even though ACP is what it speaks.** It writes a
+  session file, so the locator resumes it in place — same chat, same id, one row.
+  `session/load` on omp FORKS (measured: a load for `01a1b49f-…` answered id
+  `01a1b4cc-…`), and a forked id is a second record: a second sidebar row for one
+  conversation, which is exactly what the merge rule prevents. The recorded mark
+  is rewritten to `omp-rpc` on that path, which is truthful — RPC is then the
+  transport that ran it.
+- **a non-omp load forks too, and the record FOLLOWS the chat.** Measured on a
+  resumed `claude` chat: the agent answered `340f24a3-…` for `5c5e776e-…`, and
+  the spawn's own record of that id drew an empty twin row beside the
+  conversation. `repointHarnessSession` therefore moves the chat's row onto the
+  agent's id and drops the twin — the chat keeps the id the tab, the transcript
+  and the layout name, and the next `session/load` sends the id the agent
+  actually resumed into.
+
+A harness whose probe says it cannot `session/load` is refused in words, because
+the only alternative is a fresh agent session under an old chat's id.
+
+Pinned by the two cases in `routes/agent/command.test.ts`: a retired id keeps its
+404 and spawns nothing, and a recorded non-omp chat reaches its OWN launch line
+(the failure names the configured command, not "Session not found").
+
+## Which mode toggles a harness may offer
+
+The composer used to draw Plan and Goal on every chat. For a non-omp ACP agent
+that is a button whose only outcome is a refusal: there is no `/kabmo-mode`
+extension on the wire, and its own mode selector is the only place `plan` can
+live. Measured: press Plan on a `claude` chat and the extension prompt reached
+the MODEL as prose, which then refused the next mode command as "already
+processing".
+
+`modeAvailability` (`client/hooks/chat/timeline/modes.ts`) is the pure rule, and
+it is injected with the two facts it needs:
+
+| Harness | Plan | Goal | Why |
+|---|---|---|---|
+| `omp-rpc`, `omp-acp` | shown | shown | both carry the extension |
+| another ACP agent that publishes a `plan` mode value | shown | hidden | `applyHarnessMode` maps it to the agent's own `mode` selector |
+| another ACP agent without one | hidden | hidden | nothing can express either |
+| unknown (no row, no spawn record, no pick yet) | shown | shown | the row may simply not have arrived |
+
+The value comes from the CALLER, never re-derived: `chat-timeline/index.tsx`
+already holds `useSessionHarness`'s answer (sidebar row → spawn record → pending
+PICK) and passes it in. A second resolution inside the timeline hook read only
+the first two, so a pending `claude` chat — picked in the tab strip, not yet
+spawned — still offered Goal, and arming it did nothing: `harnessModeSelection`
+forwards `plan` on that path and silently drops a goal. **A pick the composer
+renders must be the same pick every consumer reads.**
+
+`applyHarnessMode` (`routes/agent/command.ts`) is the other half: for a live
+non-omp session a mode command becomes `set_mode('plan')` / `set_mode('default')`
+where the agent publishes `plan`, and is refused in words where it does not
+(`<label> has no plan mode`, `<label> has no goal mode`). Pinned by
+`mode-availability.test.ts` and the mode cases in `command.test.ts`.
+
+---
+
 ## What is not built yet
 
 - `session/list` import: discovering chats an agent already holds from its own
   store. The table that makes the sidebar possible is in place.
-- `session/load` reattach for a harness session after a Kabmo restart.
 - `harness_events` persistence — needed by `dsh`, which has no `loadSession`.
 - The discover dialog with a count preview.
 - Hosting an agent's terminal auth flow in Kabmo's own PTY.
