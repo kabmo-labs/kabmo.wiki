@@ -75,6 +75,7 @@ per-session seam.
 | the harness a spawn answered (before the sidebar row) | `src/client/hooks/chat/timeline/spawn-harness.ts` |
 | the mark on a run (indicator + answer footer) | `src/client/components/workspace/chat-timeline/RunMark.tsx` |
 | discovery + probe route | `src/server/routes/harness/root.ts` |
+| availability, the config-aware probe, the boot pass | `src/server/lib/harness/auto-probe.server.ts` |
 | Settings → Harnesses | `src/client/components/settings/categories/HarnessSettings.tsx` |
 
 ---
@@ -698,14 +699,41 @@ catalog is read back in one call, the spawn still finds its models, `forgetProbe
 really deletes, an aged record is returned and labelled, an aged record is NOT
 used to pick a spawn model, and a re-probe replaces rather than piles up.
 
+### Every RESTART re-checks the harnesses that are ON
+
+`startHarnessAutoProbe()` runs from `runAfterListenTasks` (`lifecycle/after-listen.ts`),
+after the listener is up. It reads the roster (`omp_harness_disabled`), keeps the
+switchable entries the user has not hidden, drops anything whose launch command is
+not resolvable, and probes the rest one at a time, writing each answer through
+`rememberProbe`.
+
+Measured on a mocked boot with a temp data dir: the log line
+`[harness] probed on boot: claude, codex, pi, zcode` appears after
+`listening on …`, without delaying the listener. The pass is not awaited on
+purpose — a probe can take a minute (an agent that has to authenticate, a wrapper
+that resolves a container) and boot must not wait for it.
+
+**The guard is the PID on `globalThis`, not a module flag.** `bun --hot`
+re-evaluates the entry, and probing spawns agents: without the guard every edit
+during development would start one process per enabled harness. A real restart is
+a new PID and therefore runs the pass again, which is the requirement. The
+built-in `omp-rpc` is skipped because there is no agent to spawn, and a missing
+binary is skipped for the same measured reason as the toggle route — the card
+already says "not installed", and spawning it can only repeat that fact.
+
+Pinned by `auto-probe.server.test.ts`: a switched-off harness and the built-in
+transport never reach the availability check, an unresolvable command is skipped,
+every target's answer is stored, and one failing probe does not stop the pass.
+
 ### Probing spawns an agent, so it never happens on a page load
 
 `GET /api/harness` answers from the cache (30 min TTL before a record is labelled
 `stale`, memory on `globalThis` over the disk row for the `bun --hot` reason);
-`?probe=<id>` spawns exactly one, and so does switching an agent ON when its
-launch command is resolvable. The page has an explicit **Check status** button,
-which is also what makes the capability rows honest: they render FROM the probe,
-never from a hardcoded table.
+`?probe=<id>` spawns exactly one, switching an agent ON does so when its launch
+command is resolvable, and the server's own boot pass does the whole ON roster
+once per process (previous section). The page has an explicit **Check status**
+button, which is also what makes the capability rows honest: they render FROM the
+probe, never from a hardcoded table.
 
 ---
 
