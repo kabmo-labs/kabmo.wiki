@@ -22,6 +22,7 @@ This page is the map of how the shipped code is arranged, and why.
 | ~~`opencode2`~~ | — | **retired.** The 2.x preview is now a 47-byte shim that `exec`s `opencode`: measured on this machine, both report `v2.2.5` and the shim's body is `exec "$(dirname "$0")/opencode" "$@"`. One binary means one tab, not two. |
 | `command-code` | ACP over stdio (`cmd acp`) | Command Code's own agent. Measured: 0.77 s handshake, 43 ms `session/new`, **96 models · 4 thought levels**, `list`/`resume`/`close` advertised. Needs `cmd login`; todos are off until `cmd mods enable todos -g` |
 | `antigravity` | ACP over stdio (`agy acp`) | Google's agent, **replacing the retired `gemini`**. Sign in once with `agy` (or `agy acp --login`); one process serves one project |
+| `zcode` | ACP over stdio (`zcode-acp-server`) | Z.ai's agent. The vendor CLI has **no `acp` subcommand**, so the launch line is the community bridge that spawns `zcode app-server --stdio`. Measured through Kabmo's own client on 0.82.3: **1 model · 3 thought levels · 5 modes**, `list`/`resume`/`fork` advertised, steering supported. Credentials stay in `~/.zcode`; `ZCODE_BIN` points at a custom install |
 | every other | ACP over stdio | measured: all of them ship it, so one adapter covers them all |
 
 **`gemini` is gone; `antigravity` holds its slot.** Google deprecated Gemini CLI
@@ -776,6 +777,7 @@ each vendor's own reference and, where possible, the installed binary:
 | kimi | `~/.kimi-code/config.toml` (kimi-code; `KIMI_CODE_HOME` moves it) | `providers` + `models` | TOML |
 | qwen | `~/.qwen/settings.json` | `modelProviders` | JSON (array per protocol) |
 | command-code | `~/.commandcode/providers.json` | `providers` | agent-managed, read-only |
+| zcode | `~/.zcode/v2/config.json` (also `acp-accounts.json` from `zcode-acp setup`) | `providers` | agent-managed, read-only |
 | minimax | `mcode`'s own BYOK store | — | agent-managed, read-only |
 | claude / antigravity | environment | — | `ANTHROPIC_BASE_URL` / `GOOGLE_GEMINI_BASE_URL` |
 
