@@ -1068,10 +1068,10 @@ it is injected with the two facts it needs:
 
 | Harness | Plan | Goal | Why |
 |---|---|---|---|
-| `omp-rpc` | shown | shown | the extension AND the goal driver run on this transport |
-| `omp-acp` | shown | hidden | the `/kabmo-mode` extension command is dispatched locally, but the goal LOOP (audit → continuation) hangs off the RPC terminal settle and its `KABMO_*` notices never reach the client |
-| another ACP agent that publishes a `plan` mode value | shown | hidden | `applyHarnessMode` maps it to the agent's own `mode` selector |
-| another ACP agent without one | hidden | hidden | nothing can express either |
+| `omp-rpc` | shown | shown | omp carries the extension AND the RPC goal driver |
+| `omp-acp` | shown | shown | Plan is the agent's selector; Goal is Kabmo-owned with the ACP driver |
+| another ACP agent that publishes a `plan` mode value | shown | shown | `applyHarnessMode` maps Plan to the agent's own `mode` selector; Goal is Kabmo-owned |
+| another ACP agent without one | hidden | shown | nothing can express Plan; Goal needs no agent mode |
 | unknown (no row, no spawn record, no pick yet) | shown | shown | the row may simply not have arrived |
 
 The value comes from the CALLER, never re-derived: `chat-timeline/index.tsx`
@@ -1088,11 +1088,23 @@ where the agent publishes `plan`, and is refused in words where it does not
 (`<label> has no plan mode`, `<label> has no goal mode`). Pinned by
 `mode-availability.test.ts` and the mode cases in `command.test.ts`.
 
-Goal over ACP is hidden rather than refused: `omp-acp` dispatches `/kabmo-mode`
-locally, but the loop is Kabmo's (`driveGoalAfterTurn` runs from the RPC terminal
-settle) and the extension reports its state as `ui.notify` markers, which the ACP
-adapter does not forward as a frame the client parses. Enabling it needs both
-halves wired to the ACP turn end first.
+Goal on ACP is Kabmo-owned. The agent has no `/kabmo-mode` extension (and
+`omp-acp`'s extension writes to a transcript this transport cannot rely on), so
+`acp-goal.server.ts` stores the record in `harness_goal_state`, the turn-end
+driver audits the closed message, and it opens the next turn itself. The AUDIT
+runs on the same harness, not omp RPC: `acp-audit.server.ts` opens a disposable
+ACP session with the same launch command/env (and therefore the harness's own
+tools/MCP setup), applies the chat's own model (`runModel`), sends the shared
+classification prompt, and reads the JSON verdict. No `omp -p` is spawned and
+the omp `goalAuditModel` setting is not applied to an ACP chat. Markers travel as
+`extension_ui_request` / `notify` frames on the session stream, which the
+composer's fold already parses. ACP reports context tokens (not spend), so the
+goal budget is enforced on the summed per-turn peak `used`; `tokensUsed` on the
+strip is that figure. The continuation is a normal prompt, not a hidden custom
+message. A GUIDED goal is approximated as a create whose objective is the
+operator's message: a real interview ends with the model calling a goal tool to
+write the objective, and an ACP agent without that extension cannot do it. Plan
+mode is still the agent's own selector.
 
 ## ACP composer parity, measured
 
@@ -1127,9 +1139,20 @@ halves wired to the ACP turn end first.
   tool, which those agents do not have. File mentions still translate to
   `@path`, which remains agent-dependent — ACP's `resource_link` is the standard
   form and is not sent yet.
-- **Tool output.** ACP nests text as `{type:"content", content:{type:"text"}}`;
-  `acpToolOutput` flattens it onto `tool_execution_start`/`update`/`end`, and the
-  shared fold now prefers that `output` over re-walking the raw envelope.
+- **Tool output and renderer key.** ACP nests text as
+  `{type:"content", content:{type:"text"}}`; `acpToolOutput` flattens it onto
+  `tool_execution_start`/`update`/`end`, and the shared fold prefers that
+  `output` over re-walking the raw envelope. The transport's own `kind`
+  (`execute` → bash, `search` → grep) rides the message block as `toolType`, so
+  a vendor name still draws the right panel. A `tool_call` announced already
+  `completed` is closed immediately — leaving it open made turn-end report a
+  success as an error.
+- **Panels.** A `{type:"diff"}` content block becomes `details.diff`/`path` for
+  the Edit card. `plan` updates become the Todos payload, and `usage_update`
+  feeds the Context ring/panel (`contextUsage`, cost, user/assistant counts)
+  through the telemetry topic. A turn end republishes `session-data-dirty`, and
+  the last snapshot is persisted (`harness_usage_state`) so a reopened chat's
+  ring still fills after the process is gone.
 - **Queue.** The stored model snapshot is best-effort per command: a harness with
   no model/thinking selector used to make `set_model` throw, which aborted the
   delivery and re-queued the user's message forever.
@@ -1139,8 +1162,8 @@ halves wired to the ACP turn end first.
   The composer now answers a named refusal instead of a 404 or a silent
   divergence.
 - **Not built:** `@file:` mentions travel as `@path` text, not ACP
-  `resource_link` blocks (agent-dependent); subagents/todos/compaction/stats
-  remain RPC-only by design.
+  `resource_link` blocks (agent-dependent); subagents and compaction remain
+  RPC-only.
 
 ---
 
