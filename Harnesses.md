@@ -238,6 +238,31 @@ slot `x=12`, gap `x=28`, mark `x=36`, title `x=54`.
 Pinned by `harness-mark.test.tsx` — including the spacer assertion, which is the
 one the text-only test missed.
 
+### Delete and archive: the RECORD is the row
+
+`harness_sessions` is the sidebar row of an ACP chat, so the delete flow has to
+purge it — it only purged Kabmo's own tables. Measured against the delete route:
+
+| Chat | Before | Visible result |
+|---|---|---|
+| `opencode` (no JSONL) | `404 {"error":"Session not found","code":"not_found"}` | row stayed forever |
+| `omp-acp` (JSONL *and* record) | `200 {"success":true,"fileRemoved":true}` | row came straight back from the record |
+| an ARCHIVED ACP chat | `200`, and the purge ran `archived_sessions` before answering | row returned **unarchived** — read as "delete undoes Archive" |
+
+`purgeSessionData` now deletes `harness_sessions`, `harness_goal_state` and
+`harness_usage_state` with the other session-keyed rows, and `found` is true for
+an ACP chat that only ever had a record. After the fix the same calls answer
+`200` and the next sidebar build has no row.
+
+The process half is the harness-AGNOSTIC registry, not `getRpcSession`: an ACP
+session is not an `AgentSessionWrapper`, so the omp-only lookup answered "nothing
+live" for every non-omp chat and the delete removed rows under a running agent.
+`removeSession` now uses `getLiveSession` — busy → `409 session_busy`, idle →
+`destroyAndWait()` before the purge.
+
+Pinned by `routes/sessions/delete-acp.test.ts` (record-only delete, goal/usage
+rows, the archived case, `omp-acp` not re-listed, busy refusal, idle teardown).
+
 ### About names the agents, and links to their pages
 
 About used to answer "which product am I running?" for two products. It now runs
@@ -484,8 +509,29 @@ The tally and `Open Settings → Harnesses` sit on the heading's row at the righ
 edge (both are ABOUT the section), and the strip under the list is one stacked
 column: update controls, then the links in ONE centred row under them.
 
-Phone: the whole screen, one column, and it scrolls — a 390px viewport has no room
-for a table beside anything.
+Phone: ONE centered card with 12px gutters — 366x820 measured at 390x844 — one
+column, and one scroller. It used to be the whole screen (`h-full w-full`, no
+gutter, box `[0,0,500,913]`): the header sat at the viewport's top edge, which a
+`viewport-fit: cover` surface draws UNDER the phone's status bar, so the wordmark
+and half the close button were unreachable. The scrim now carries
+`safeAreaPadding()` (`shared/lib/ui/safe-area.ts`) — `max(0.75rem, env(safe-area-inset-*))`,
+the same rule the shared `Modal` shell states — and the card caps at the model
+picker's own 512px instead of the screen width.
+
+The card is also the ONLY scroller on a phone. Two scroll traps were measured:
+the harness list capped itself at `46vh` and scrolled while the card had most of
+the screen empty below it, and the phone card had a second `overflow-y-auto` on
+its own body — so a drag near the bottom moved the container, not the table. The
+list is now plain flow and the body holds `min-h-0 flex-1 overflow-y-auto`;
+measured `listScrolls: false, cardScrolls: true` with the whole 13-row list laid
+out below the fold.
+
+The phone tracks are their own pair, because the desktop pair starves the name:
+`minmax(0,1fr) 7rem 1.75rem` measured **168 / 112 / 28 px** at 324px of content
+width — `9.5rem` stays for `md`. An arbitrary `grid-cols-[…]` utility is
+compiled by the BUILD, so a dev server started before the edit serves the old
+sheet and `getComputedStyle` reports no track at all; restart before measuring
+(the same stale-stylesheet trap the desktop table hit).
 
 Three layout mistakes were measured and undone on the way here:
 
@@ -698,6 +744,35 @@ simulate a restart (the only thing a restart changes): the record survives, the
 catalog is read back in one call, the spawn still finds its models, `forgetProbe`
 really deletes, an aged record is returned and labelled, an aged record is NOT
 used to pick a spawn model, and a re-probe replaces rather than piles up.
+
+### opencode refuses `session/new` until its plugins activate — retry the PROCESS
+
+opencode 2.x activates "Location plugins" asynchronously per directory and guards
+every request that needs them with a HARD five-second wait. Measured on 2.2.5
+against a real config: the first `session/new` answered at +6 s with
+`Internal error: Internal service failure: {"errorName":"ServiceUnavailableError"}`
+(a 5 s gate that expired just before a 6 s request timeout), plugin installs
+finished at ~30 s and 72–82 s, and the SAME process then answered a real session.
+The probe read that first refusal as final, so the card showed opencode `blocked`
+while the agent was still booting — and the composer could not start it either.
+
+`newSessionAfterActivation` (`acp/activation.ts`) retries on that error name
+alone, up to 150 s (headroom over the measured 82 s), sleeping 3 s between
+attempts. Three properties are deliberate:
+
+- **the same process.** Activation is per-process state, so the retry re-sends
+  `session/new` to the running agent. Respawning would restart the clock.
+- **opencode only.** Every other harness's first refusal (`Authentication
+  required`) is final; retrying would hide it behind a two-minute wait.
+- **bounded, and it says why.** A plugin that never settles ends in the agent's
+  own words plus `plugin activation did not finish within 150s`, instead of a
+  bare opaque error.
+
+Both owners of `session/new` go through it: `probeHarness` and
+`handshakeAcpSession` (including its load path). Pinned by `activation.test.ts`;
+measured end to end against a stub ACP agent that emits the real error frame —
+two refusals, then `ses_stub` after three attempts — and against a real opencode
+2.2.5 process (`89` models probed in 1.3 s once activation was warm).
 
 ### Every RESTART re-checks the harnesses that are ON
 
