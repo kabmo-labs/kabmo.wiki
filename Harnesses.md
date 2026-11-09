@@ -1042,11 +1042,26 @@ lies on most of them. The probe the card already reads answers it:
   free-text fallback invited a value the agent rejects, and "Empty leaves the agent
   on its own effort" was shown on agents that have no such selector at all.
 - **The Environment box speaks the agent's OWN variables.** Claude Code gets
-  `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_MODEL`; Antigravity
-  gets `GOOGLE_GEMINI_BASE_URL` / `GEMINI_API_KEY`. It used to hint
-  `GEMINI_API_KEY` on a Claude Code card — an instruction that cannot work. A
-  registry harness says where its providers actually live
-  (`.codex/config.toml`), and `cursor` says the launch line is the whole surface.
+  `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_MODEL`, plus one
+  `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` per picker alias (`opus`, `sonnet`,
+  `haiku`, `fable`); Antigravity gets `GOOGLE_GEMINI_BASE_URL` /
+  `GEMINI_API_KEY`. It used to hint `GEMINI_API_KEY` on a Claude Code card — an
+  instruction that cannot work. A registry harness says where its providers
+  actually live (`.codex/config.toml`), and `cursor` says the launch line is the
+  whole surface.
+- **An unpinned alias fails against a gateway.** Measured with the SDK's own
+  binary (2.1.318): `--model sonnet` against a gateway that lists
+  `claude-sonnet-5-5` still sends the vendor's id, and a gateway that does not
+  serve it answers `400 model not found`; with
+  `ANTHROPIC_DEFAULT_SONNET_MODEL=<gateway id>` the same turn succeeds.
+- **A gateway must accept a `role: "system"` entry in `messages`.** Measured on
+  Claude Code 2.1.316's captured request body: the Environment block travels as
+  `{"role":"system","content":"# Environment …"}` inside `messages`, not in the
+  top-level `system` array. A gateway that forwards that role to an upstream
+  which only accepts user/assistant answers `400 the model's provider rejected
+  the request` on EVERY turn — measured on kenari: `qwen3-8-27b:free` refused
+  it, `agnes-2-5-flash:free` answered 200. The model, not the env form, is the
+  variable.
 - **The launch hint names that agent's own install line**, and the model
   placeholder is `provider/model` only where selectors are the shape.
 
