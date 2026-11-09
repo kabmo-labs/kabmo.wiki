@@ -1129,6 +1129,30 @@ false, zero frames afterwards; turn 3 streams normally. A deliberate
 `destroyAndWait` no longer reports itself as "the agent exited" (`closing`), since
 `force_reset` is now the user-requested path.
 
+### ACP `messageId` is OPTIONAL — a missing id must not become one row per chunk
+
+ACP v1 makes `messageId` optional on `agent_message_chunk`, and **antigravity
+1.5.3 sends none**: every chunk was exactly `{sessionUpdate, content}`
+(measured on a 500-word answer — 25 chunks over ~10 s, none with an id).
+
+`AcpFrameMapper.snapshot()` only wrote `id` when the agent supplied one. With no
+id, `toChatMessage` minted `msg-<Date.now()>-ai` **per frame**, so the client's
+`onMessageUpdate` found no existing row and appended: chunk 2, chunk 3 … and the
+final `message_end` each became a separate bubble. One assistant turn rendered as
+N duplicate rows that grew in length, and the answer looked like it was not
+streaming because only the first frame ever filled the placeholder.
+
+The mapper now synthesizes one identity per turn (`acp-<uuid>`) the first time a
+snapshot is built, including a `tool_call` that precedes the first text chunk.
+`reset()` and `closeMessage()` clear it, so the next turn gets a fresh id. The
+same id reaches `message_end`, which is what makes the client replace the
+streamed row in place instead of appending the completed answer beside it.
+
+Pinned by `frames.test.ts` (id-less chunks share one id, `message_end` carries it,
+a tool-first turn shares it, `reset()` gives a new one). A short answer still
+arrives in a burst because `agy` finishes generating it first; that is the
+agent's cadence, not a transport defect.
+
 ## Settings → Harnesses, in its own sidebar group
 
 The page is one section per harness: the mark, the transport, the probed
