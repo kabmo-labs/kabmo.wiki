@@ -1466,11 +1466,19 @@ mode is still the agent's own selector.
 - **Queue.** The stored model snapshot is best-effort per command: a harness with
   no model/thinking selector used to make `set_model` throw, which aborted the
   delivery and re-queued the user's message forever.
-- **Undo/Retry refuse on ACP.** The actions call the omp JSONL rewind endpoint;
-  a non-omp agent has no transcript, and `omp-acp`'s file is not what its live
-  ACP child reads — truncating it would leave the process on the old context.
-  The composer now answers a named refusal instead of a 404 or a silent
-  divergence.
+- **Undo/Retry work on BOTH omp transports, and refuse on the other ACP
+  agents.** The action calls the omp JSONL rewind endpoint, so the rule is a
+  capability, not a transport: `harnessSupportsRewind` (`shared/lib/harness/rewind.ts`)
+  allows `omp-rpc` and `omp-acp` — `omp-acp` writes the SAME session file, and
+  the endpoint destroys its live child first (that child holds the old context
+  and is the only other writer), then truncates. The next prompt resumes the
+  truncated file over RPC, because `session/load` on omp forks and
+  `resumeRecordedHarnessSession` excludes `omp-acp` for exactly that reason.
+  Another ACP agent (claude, codex, opencode, …) keeps its history in its own
+  store and ACP defines no truncation (`session/load` replays it, a fork copies
+  it), so it is refused in words BEFORE its child is touched rather than
+  truncating a file it does not read. The endpoint refuses a live non-rewindable
+  harness with `harness_not_rewindable`; the client reports the same sentence.
 - **Not built:** `@file:` mentions travel as `@path` text, not ACP
   `resource_link` blocks (agent-dependent); subagents and compaction remain
   RPC-only.
