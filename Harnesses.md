@@ -1417,6 +1417,25 @@ mode is still the agent's own selector.
   last run's `session_stream_state` row after a restart. Before it, the composer
   matched the session id against omp's registry, never found it, and displayed an
   omp model over a chat running a different agent.
+- **A model pick must reach the footer, three ways.** `set_model` is a config
+  write, not a respawn: the session adopts the reply list (or the requested value
+  when a harness returns `{}`), renames the live `session_stream_state` row, and
+  emits `model_changed` so `/api/chat/:id` is re-read. In addition every
+  `message_update`/`message_end` is stamped with the session's `runModel`, which
+  is what `RunFooter` was designed to read; before it every ACP footer fell back
+  to the SESSION's model and an idle chat kept showing the first pick forever.
+  Verified against a fake agent that answers `session/set_config_option` with
+  `{}`: `runModel` moved `first → second`, the `message_end` carried
+  `{model:"second", provider:"p"}`, and a `model_changed` frame arrived.
+- **A silent turn is a REPORTED error, not an empty bubble.** pi-acp answers
+  `session/prompt` with `{}` and sends no frames on a provider failure; the ACP
+  driver turns that (and a whitespace-only chunk) into `prompt_error`. The client
+  used to log it and leave the optimistic row blank. It now attaches the reason
+  to that row — `MessageItem` already renders `msg.error` as its error alert —
+  and consumes the placeholder so a late frame cannot fill it. A failed prompt
+  emits the agent's error ONCE: `finish` no longer appends its generic "no
+  answer" verdict on top. Warning/error ACP `notice` updates also become notice
+  rows instead of console lines.
 - **Slash commands are the AGENT's.** `/api/settings/commands?sessionId=` returns
   the agent's `get_commands` list even when empty; falling through to omp's
   utility catalog offered commands from a different agent. `/api/settings/skills`
