@@ -76,6 +76,10 @@ per-session seam.
 | the mark on a run (indicator + answer footer) | `src/client/components/workspace/chat-timeline/RunMark.tsx` |
 | discovery + probe route | `src/server/routes/harness/root.ts` |
 | availability, the config-aware probe, the boot pass | `src/server/lib/harness/auto-probe.server.ts` |
+| the shared catalog store + its one read | `src/client/hooks/models/harness-catalog.ts` |
+| the `useHarnesses()` controller | `src/client/hooks/models/use-harnesses.ts` |
+| registry writes, in refresh order | `src/server/lib/models/registry-refresh.server.ts` |
+| which harnesses read a registry file | `harnessesSharingRegistry` in `src/server/lib/harness/provider-sources.server.ts` |
 | Settings → Harnesses | `src/client/components/settings/categories/HarnessSettings.tsx` |
 
 ---
@@ -90,11 +94,28 @@ it with its own `configOptions[model]`. A merge would offer rows the active
 agent cannot run, which fail at the first prompt; and an unprobed harness
 reports `unprobed` rather than showing omp's list as a stand-in.
 
+**A LIVE chat outranks the probe.** There are three sources, ranked:
+`omp-rpc` → `/api/models`; an ACP harness with an open session → the selectors
+that session itself published (`get_state` → `configOptions`, served on
+`/api/chat/:id` as `harness` + `liveModels`); an ACP harness with no session →
+its probe. A probe is one throwaway spawn and can be REFUSED while the running
+chat lists models — measured with `codex`: the probe answered "Authentication
+required" beside rows the chat was already offering. The loader publishes the
+live lists once per session read (`publishLiveModels` guards a no-op update),
+and `harnessModels(..., live)` reads them first, so no "Authentication
+required" banner sits beside a usable list.
+
 Measured sizes: `omp` 221, `omp (ACP)` 221, `claude` **5** (`default`, `opus`,
 `claude-fable-5[1m]`, `sonnet`, `haiku`), `opencode` 102, `dsh` 1.
 
+Before `liveModels`, an ACP harness's JSONL branch returned without the live
+fields at all: the picker could only ever show a probe snapshot, and the
+composer named the file's last model instead of the one in force.
+
 Pinned by `harness-models.test.ts` (the merge is refused, the omp list survives
-identically, an unprobed harness yields `unprobed`).
+identically, a live chat outranks a refused probe, an unprobed harness yields
+`unprobed`) and `session-load.test.ts` (a session payload publishes its live
+lists to the harness store).
 
 ### The popover is sized by measurement, not a constant
 
@@ -476,6 +497,61 @@ reload re-read the cache. `probe()` now pushes to every subscriber.
 Pinned by `use-harnesses.test.ts`: two mounts share ONE catalog read, a probe
 from one is visible from the other with no reload, a late mount still sees the
 catalog, and a failed read reports instead of claiming "none installed".
+
+**A `models` frame during the mount's own read must re-run it.** The topic
+routinely lands while the first `GET /api/harness` is still in flight, so a
+re-read that merely cleared the "loaded" flag joined that same promise and kept
+the PRE-write answer — the picker showed the old probe until a manual reload.
+`invalidateCatalog()` bumps a generation; a read that finishes with a stale
+generation starts another instead of settling. Pinned by
+`use-harnesses-signal.test.ts`, which publishes the frame against a real socket
+and asserts a third read (mount, subscription snapshot, post-write).
+
+**The catalog also follows the `models` topic.** A provider import, add or
+bespoke write refreshes the server's probes on its way to republishing `models`
+(`invalidateModelsCaches`), so the cached catalog is stale in exactly the way the
+composer's model list is — and the picker showed pre-write probes until a
+reload. The hook's effect now subscribes through `subscribeModelsUpdated` and
+drops `loaded` before re-reading `/api/harness`; `announceProviderWrite` already
+refreshes the affected probes, and the topic carries the same fact to every
+other surface and tab.
+
+Measured cost, and why it is paid: `realtimeClient.subscribe` delivers the
+CURRENT value of a topic when the subscription opens, indistinguishable from a
+change, so mounting the hook reads the catalog twice (its own read plus the
+snapshot-triggered one). The second answer is the same catalog. `use-harnesses-signal.test.ts`
+pins both halves: baseline probe is `null` after **2** reads on a topic that
+never changed, and one publish with a probe now available takes a third read and
+renders the models.
+
+
+### A registry write refreshes every reader, in order
+
+`models.yml` is loaded by the pooled `omp` utility child when it is SPAWNED, and
+`get_available_models` only awaits an in-flight refresh — it never compares the
+file's mtime. Dropping Kabmo's cache alone therefore left `/api/models`
+answering the OLD registry from that child: measured, adding a provider only
+appeared after omp was restarted.
+
+`refreshModelRegistryAfterWrite` (`src/server/lib/models/registry-refresh.server.ts`)
+is the one path every settings write and the import route use, and its order is
+the contract: recycle the pooled readers → forget the probes that measured the
+old file → re-probe when asked → invalidate the caches LAST (the `models` topic
+resolver reads through `loadModelsWithCache`; invalidating first would publish
+and cache the pre-write answer for another minute).
+
+**The relation is the FILE, not a pair of ids.** `harnessesSharingRegistry(path)`
+maps whatever file a harness reads to every harness that reads it — `omp-rpc`
+and `omp-acp` are two transports over the same `models.yml`, so a provider added
+on either tab invalidates both pickers. A per-model override passes
+`probes: false`: it changes a row's metadata, not which models exist, so the
+stored probe stays valid and the ACP picker does not blank out.
+
+Pinned by `registry-refresh.server.test.ts` (the injected side effects run in
+that order; a restart that throws drops no cache) and
+`provider-sources.server.test.ts` (both transports share one file; a harness
+with its own file names only itself; a file no harness reads invalidates
+nothing).
 
 ### About: ONE table, not a grid plus a version table
 
