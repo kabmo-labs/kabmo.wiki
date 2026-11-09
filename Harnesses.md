@@ -76,6 +76,10 @@ per-session seam.
 | the mark on a run (indicator + answer footer) | `src/client/components/workspace/chat-timeline/RunMark.tsx` |
 | discovery + probe route | `src/server/routes/harness/root.ts` |
 | availability, the config-aware probe, the boot pass | `src/server/lib/harness/auto-probe.server.ts` |
+| which parts an update moves (pure) | `src/shared/lib/harness/update-plan.ts` |
+| the background job: start, record, settle, repoint | `src/server/lib/harness/update-job.server.ts`, `update-job-store.ts`, `update-worker.ts` |
+| the record's wire shape + guard | `src/shared/types/harness-update.ts`, `src/shared/lib/harness/update-job.ts` |
+| the dialog's start-and-follow hook | `src/client/hooks/models/use-harness-update.ts` |
 | the shared catalog store + its one read | `src/client/hooks/models/harness-catalog.ts` |
 | the `useHarnesses()` controller | `src/client/hooks/models/use-harnesses.ts` |
 | registry writes, in refresh order | `src/server/lib/models/registry-refresh.server.ts` |
@@ -800,6 +804,29 @@ install wrote (`facts.agentBin`: `claude-agent-acp`, `codex-acp`, `pi-acp`,
 `zcode-acp-server`) unless the user already configured a command of their own.
 `repointAdapterLaunch` is the pure decision; the route only does the I/O.
 
+**The update runs in a BACKGROUND worker, because a killed `npm install -g` is a corrupt install.** The route used to hold the POST open and run every step inside it. Three properties of that shape were measured failure modes:
+
+- **the request was the run's lifetime.** Closing About or reloading the page did not stop it, but a `bun --hot` reload or a server restart dropped the only record of it, so the dialog came back showing nothing while npm was still writing.
+- **the five-minute child timeout killed the installer mid-write.** A 147 MB native package measured **33 s** on this machine's link and **67 s** for the full `npm i -g`; a slower link crosses five minutes, and SIGTERM there leaves a half-replaced package tree — the corruption the press was blamed for.
+- **nothing serialized two presses.** The old route had no single-flight at all: a reload re-enabled the button (the console's "in flight" flag is JavaScript), and two `npm install -g` over the same prefix is the classic way an npm tree is destroyed.
+
+So one press now spawns a **detached worker** (`src/server/lib/harness/update-worker.ts`) that owns the steps and writes a record the server reads:
+
+| File | Role |
+|---|---|
+| `<data>/run/harness-update.spec.json` | what to run: the planned argv, from `planHarnessUpdate` |
+| `<data>/run/harness-update.json` | the record: steps + states, streamed output, `pid`, `finishedAt`, `ok`, `message` |
+| `<data>/run/harness-update.lock` | `flock`, held for the run — the kernel releases it if the worker dies |
+
+- **`POST /api/harness/update`** answers `202 {started, job}` in milliseconds; a second press while a record says `finishedAt: null` with a live pid is a **`409`**, read from disk, so a second tab and a second server instance refuse it too.
+- **`GET /api/harness/update/status`** is the poll (`{job}`; `null` is "nothing ever ran", never a 404). It also **applies the post-install side effects once** — `forgetProbe`, `forgetCliVersion`, and the launch-line repoint — because those read the database the worker does not own; `applied: true` is the marker that it happened.
+- **The worker's kill bound is 30 minutes PER STEP**, not five for the whole run, and it stops at the first failure. Output is appended as it arrives (throttled to 400 ms), so the dialog can name the step it is on (`adapter`, then `Claude Code`).
+- **A record whose pid is gone is settled by the next read**, not polled forever: `finishedAt` is written with `ok: false` and the message says the install may still have completed, because a dead reporter is not proof the command failed. The first 15 s after `startedAt` are exempt — that is the window between the record and the worker's pid handshake.
+
+**The install passes `--allow-scripts=<package>`, per package.** npm 11 blocks lifecycle scripts by default, and `@anthropic-ai/claude-code` needs its postinstall to unpack the native binary — measured on this machine: `bin/claude.exe` was left as a 500-byte stub printing `Error: claude native binary not installed.`, and `claude update` then failed with `update_apply_native_binary_missing` (recorded in `~/.claude/.last-update-result.json`). Blanket script execution is not the fix; the flag names the one package whose vendor scripts this install is for.
+
+Pinned by `update-job-store.test.ts` (atomic replace, a foreign JSON file reads as "no job", live pid vs dead pid, the start grace, and a settled run left alone), `update-worker.test.ts` (runs the real worker in a child process: every step in order, the first failure ends the run, a held lock refuses the second install), `update.test.ts` (the refusals: unknown harness, vendor-managed, and the `409` for a run in flight) and `use-harness-update.test.ts` (a `202` starts following, a `409` is a refusal, an in-flight run is adopted on open, a finished record is history).
+
 **The probe's agent version is not always the package version.** `dsh` answers
 `deepseek-harness-acp 0.0.1` from `initialize` while `dsh --version` is
 `0.2.2-rc.1`. Comparing 0.0.1 against `@deepseek-ai/dsh` 0.2.2 planned an install
@@ -823,8 +850,9 @@ because the running adapter was the previous process. The message says so —
 "check its status to read the new version".
 
 Routes: `GET /api/harness/versions?force=1` (one registry read per `npm` harness,
-cached 10 min) and `POST /api/harness/update`. Both are registered as their OWN
-static paths, never under a `/api/harness/:id` parameter route.
+cached 10 min), `POST /api/harness/update` (starts the background job, `202`), and
+`GET /api/harness/update/status` (the job record). All three are registered as
+their OWN static paths, never under a `/api/harness/:id` parameter route.
 
 Layout, measured: the table is three columns and at 260px the label collapsed to
 nothing while installer commands ran past the card — so it sits at the card's
