@@ -22,7 +22,7 @@ This page is the map of how the shipped code is arranged, and why.
 | ~~`opencode2`~~ | — | **retired.** The 2.x preview is now a 47-byte shim that `exec`s `opencode`: measured on this machine, both report `v2.2.5` and the shim's body is `exec "$(dirname "$0")/opencode" "$@"`. One binary means one tab, not two. |
 | `command-code` | ACP over stdio (`cmd acp`) | Command Code's own agent. Measured: 0.77 s handshake, 43 ms `session/new`, **96 models · 4 thought levels**, `list`/`resume`/`close` advertised. Needs `cmd login`; todos are off until `cmd mods enable todos -g` |
 | `antigravity` | ACP over stdio (`agy acp`) | Google's agent, **replacing the retired `gemini`**. Sign in once with `agy` (or `agy acp --login`); one process serves one project |
-| `zcode` | ACP over stdio (`zcode-acp-server`) | Z.ai's agent. The vendor CLI has **no `acp` subcommand**, so the launch line is the community bridge that spawns `zcode app-server --stdio`. Measured through Kabmo's own client on 0.82.3: **1 model · 3 thought levels · 5 modes**, `list`/`resume`/`fork` advertised, steering supported. Credentials stay in `~/.zcode`; `ZCODE_BIN` points at a custom install |
+| `zcode` | ACP over stdio (`zcode-acp-server`) | Z.ai's agent. The vendor CLI has **no `acp` subcommand**, so the launch line is the community bridge that spawns `zcode app-server --stdio`. Measured through Kabmo's own client on 0.82.3: **1 model · 3 thought levels · 5 modes**, `list`/`resume`/`fork` advertised, steering supported. A chat needs a ZCode runtime: the desktop app, or `zcode-app-cli` on PATH (`ZCODE_BIN` for a custom install). Custom providers live in `~/.zcode/v2/provider_config.json`; `ZCODE_BIN`/`ZCODE_HOME` still decide which install and data root the bridge drives |
 | every other | ACP over stdio | measured: all of them ship it, so one adapter covers them all |
 
 **`gemini` is gone; `antigravity` holds its slot.** Google deprecated Gemini CLI
@@ -283,6 +283,31 @@ live" for every non-omp chat and the delete removed rows under a running agent.
 
 Pinned by `routes/sessions/delete-acp.test.ts` (record-only delete, goal/usage
 rows, the archived case, `omp-acp` not re-listed, busy refusal, idle teardown).
+
+### An idle ACP child is reclaimed, on the omp clock
+
+The omp wrapper has always ended its child after a quiet window
+(`IdleReaper`, `IDLE_REAP_MS` = 10 min). The ACP transport had no clock at all,
+and nothing else ends a child it is not actively driving — so an `omp acp`
+spawned for a chat the user had not touched stayed resident indefinitely.
+Measured on this machine: `omp acp` (pid 29716) still alive 3 h 43 m after its
+chat's last command, under a server that had been up 20 h.
+
+`AcpSession` now owns the same `IdleReaper` (`acp/session-idle.ts`): `start()`
+arms it after the handshake, every dispatched command and every incoming frame
+defers it, and a destroy stops it. A session that is running or parked on an
+approval dialog answers `false`, so the reaper re-arms instead of killing the
+question the user is still reading.
+
+One exception is deliberate: a child whose agent cannot `session/load` is never
+reclaimed. `resumeRecordedHarnessSession` refuses to start a fresh agent under a
+chat's id, so reclaiming one would leave a chat that can never take another
+prompt. `omp-acp` is reclaimed regardless of its advertised `loadSession`
+(measured `true`) because it writes a session file Kabmo resumes over RPC.
+
+Pinned by `acp/session-reaper.test.ts` (decision + wiring) and smoke-tested
+against a real `omp acp`: `idleDestroyMs: 1500` reclaimed the child 1.5 s after
+the handshake and `isAlive()` went false.
 
 ### About names the agents, and links to their pages
 
@@ -987,7 +1012,7 @@ each vendor's own reference and, where possible, the installed binary:
 | kimi | `~/.kimi-code/config.toml` (kimi-code; `KIMI_CODE_HOME` moves it) | `providers` + `models` | TOML |
 | qwen | `~/.qwen/settings.json` | `modelProviders` | JSON (array per protocol) |
 | command-code | `~/.commandcode/providers.json` | `providers` | agent-managed, read-only |
-| zcode | `~/.zcode/v2/config.json` (also `acp-accounts.json` from `zcode-acp setup`) | `providers` | agent-managed, read-only |
+| zcode | `~/.zcode/v2/provider_config.json` (personal rules; `config.json` is the app's legacy map and is never written) | `config.providerConfigRules.providerRules` + `config.modelConfigRules` | JSON rules, writable |
 | minimax | `mcode`'s own BYOK store | — | agent-managed, read-only |
 | claude / antigravity | environment | — | `ANTHROPIC_BASE_URL` / `GOOGLE_GEMINI_BASE_URL` |
 
@@ -1010,6 +1035,21 @@ formats only, so importing an Anthropic endpoint throws with the reason instead 
 writing `wire_api = "chat"` at a gateway that never agreed to that protocol —
 measured on a real import, where the mislabelled entry would have failed the first
 request.
+
+**ZCode's registry is a RULE GRAPH, not a map** (`provider-zcode.server.ts`).
+3.12+ writes user-added providers to `~/.zcode/v2/provider_config.json`; the
+legacy `config.json` map stopped syncing and belongs to the app, so Kabmo never
+rewrites it. Two measured consequences: a provider rule alone is INVISIBLE (the
+bridge builds its dropdown from `modelConfigRules`), so the writer emits one model
+rule per id; and a new model rule WITHOUT an explicit reasoning map inherits a
+catalog family rule — a `qwen3-…` id got `enable_thinking` + `thinking` +
+`reasoning_effort` and a Kenari gateway answered every turn with 400. The writer
+emits the catalog's generic `{ "reasoningLevel": { "values": ["disabled",
+"enabled"], "map": "{}" } }`, and the same prompt then reached the gateway with no
+reasoning parameters and returned `ok`. The write takes a `.kabmo.lock` lease
+because the runtime's own writer locks a DIRECTORY at `<file>.lock`; a file there
+would look like a lock it must reclaim. A chat also needs a ZCode runtime — the
+desktop app, or `zcode-app-cli` on PATH (`ZCODE_BIN` for a custom install).
 
 `provider-write.server.ts` is one writer per FORMAT, dispatched by the same table.
 Every format merges rather than rewrites (these files hold plugins, agents, MCP,
