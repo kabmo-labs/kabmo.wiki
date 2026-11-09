@@ -757,6 +757,37 @@ After a successful run the cached probe AND the cached CLI `--version` are
 forgotten (`forgetProbe`, `forgetCliVersion`), or the row keeps quoting the
 pre-update number for the rest of the ten-minute TTL.
 
+**A CLI part with no number must not hide the adapter's.** The row leads with the
+CLI only when its `--version` read SUCCEEDED. Carrying the empty part as the lead
+rendered `—` over a number the probe had already reported — measured on `zcode`
+(adapter `0.82.3` probed while no `zcode` runtime was on PATH) and `claude`
+(`claude --version` answered `claude native binary not installed` while the
+adapter answered `0.100.0`). The part that has a number leads; the `adapter …`
+line is drawn only when BOTH numbers exist and differ.
+
+**`npm i -g` writes PATH; a pinned `npx` launch never reads it.** The launch table
+starts `claude`, `codex`, `pi` and `zcode` as `npx -y pkg@x.y.z`, while the update
+installs the package globally. Measured: global
+`@agentclientprotocol/claude-agent-acp` was `0.101.0` while every launch requested
+`0.100.0`, so the press reported success and the row stayed behind forever. A
+successful adapter install now repoints the harness's `command` at the binary the
+install wrote (`facts.agentBin`: `claude-agent-acp`, `codex-acp`, `pi-acp`,
+`zcode-acp-server`) unless the user already configured a command of their own.
+`repointAdapterLaunch` is the pure decision; the route only does the I/O.
+
+**The probe's agent version is not always the package version.** `dsh` answers
+`deepseek-harness-acp 0.0.1` from `initialize` while `dsh --version` is
+`0.2.2-rc.1`. Comparing 0.0.1 against `@deepseek-ai/dsh` 0.2.2 planned an install
+of the version already on disk on every press. The CLI is the part that carries
+the package and the comparison; the agent line is report-only. An npm CLI with no
+vendor updater now plans `npm install -g <cli.pkg>@<latest>`.
+
+**"Installed" is the same question the catalog asks.** The versions read used to
+resolve the build's launch table directly, so it called a zcode with no runtime
+installed and refused a harness whose binary is only reachable through its
+configured launch line. It now uses `commandAvailable` (user command + the
+bridge's required runtime), which is the rule the spawn and the status card use.
+
 **A dash is a real answer.** `updateAvailable` needs BOTH numbers; one missing
 shows `—` with the reason, never "up to date". A row with no probe has no running
 version, and claiming otherwise would be fabricating a fact.
