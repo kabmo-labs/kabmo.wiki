@@ -1507,9 +1507,24 @@ mode is still the agent's own selector.
   it), so it is refused in words BEFORE its child is touched rather than
   truncating a file it does not read. The endpoint refuses a live non-rewindable
   harness with `harness_not_rewindable`; the client reports the same sentence.
+- **A subagent that outlives its turn is recovered from `session/load`.** antigravity
+  ends the turn right after `invoke_subagent` (the tool call is marked `completed`,
+  the agent sends a holding sentence, `session/prompt` answers `stopReason:"end_turn"`)
+  and holds the subagent's completion until the next request — upstream
+  [google-antigravity/antigravity-cli#1461](https://github.com/google-antigravity/antigravity-cli/issues/1461),
+  measured on 1.5.3: zero frames for 60 s, while the transcript already held the
+  answer. Kabmo starts a `session/load` probe for a closed message carrying
+  `invoke_subagent` / `spawn_subagent`; the replay is swallowed
+  (it repeats the whole chat) and the text past the holding answer is emitted as a
+  follow-up run only once two replays repeat it, because a single replay can be a
+  prefix while the model is still writing. Measured end to end: holding answer at
+  15.3 s, image and final answer delivered at 51.8 s. An empty `session/prompt` is
+  refused (`-32602 Empty prompt`), and `session/resume` neither replays nor
+  subscribes; `session/load` is the only request that surfaces the held frames.
 - **Not built:** `@file:` mentions travel as `@path` text, not ACP
-  `resource_link` blocks (agent-dependent); subagents and compaction remain
-  RPC-only.
+  `resource_link` blocks (agent-dependent); Kabmo's own subagent roster and
+  compaction controls remain RPC-only (an agent's INTERNAL background subagent is
+  recovered by the probe above).
 
 ---
 
