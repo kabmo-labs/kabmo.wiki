@@ -783,8 +783,24 @@ running two installs must not read as one. The action icon is a **download**
 elsewhere" next to a version number.
 
 After a successful run the cached probe AND the cached CLI `--version` are
-forgotten (`forgetProbe`, `forgetCliVersion`), or the row keeps quoting the
-pre-update number for the rest of the ten-minute TTL.
+forgotten (`forgetProbe`, `forgetCliVersion`), and the server **probes the
+harness again by itself** — otherwise the row keeps quoting the pre-update number
+until the reader opens Settings and presses Check status, which is what "updated"
+next to the OLD version looked like. Forgetting alone was the bug: it only
+dropped the stale answer.
+
+The re-probe is `probeWithConfig` (the same call the boot pass uses, so the user's
+command/env override is honoured), and it is NOT awaited by the install's report —
+it spawns an agent that may take a minute. So the record carries `probe:
+'pending'` and the dialog's poll (and the queue ticker) keep going on `jobMoving`
+until it turns `'done'`; the client then drops the cached version rows
+(`invalidateHarnessVersions`) and the row reads the new number. A probe that
+fails, or a run that failed, still writes `'done'`/`null` rather than leaving the
+row polling forever, and a successful probe names what it found in the record's
+message (`— it now reports 0.103.0`) — a version claimed only because the agent
+answered it. A probe left `pending` by a server that died mid-flight is kicked
+again by the next pass. Opening About also re-reads the rows without forcing the
+registry, because a run may have settled while the card was closed.
 
 **A CLI part with no number must not hide the adapter's.** The row leads with the
 CLI only when its `--version` read SUCCEEDED. Carrying the empty part as the lead
@@ -810,22 +826,26 @@ install wrote (`facts.agentBin`: `claude-agent-acp`, `codex-acp`, `pi-acp`,
 - **the five-minute child timeout killed the installer mid-write.** A 147 MB native package measured **33 s** on this machine's link and **67 s** for the full `npm i -g`; a slower link crosses five minutes, and SIGTERM there leaves a half-replaced package tree — the corruption the press was blamed for.
 - **nothing serialized two presses.** The old route had no single-flight at all: a reload re-enabled the button (the console's "in flight" flag is JavaScript), and two `npm install -g` over the same prefix is the classic way an npm tree is destroyed.
 
-So one press now spawns a **detached worker** (`src/server/lib/harness/update-worker.ts`) that owns the steps and writes a record the server reads:
+So one press now spawns a **detached worker** (`src/server/lib/harness/update-worker.ts`) that owns the steps and writes a record the server reads. **One install at a time, but a second harness is QUEUED rather than refused** — see below.
 
 | File | Role |
 |---|---|
-| `<data>/run/harness-update.spec.json` | what to run: the planned argv, from `planHarnessUpdate` |
-| `<data>/run/harness-update.json` | the record: steps + states, streamed output, `pid`, `finishedAt`, `ok`, `message` |
-| `<data>/run/harness-update.lock` | `flock`, held for the run — the kernel releases it if the worker dies |
+| `<data>/run/harness-update.<id>.spec.json` | what to run: the planned argv, from `planHarnessUpdate` |
+| `<data>/run/harness-update.<id>.json` | that harness's record: steps + states, streamed output, `pid`, `queuedAt`, `finishedAt`, `ok`, `message` |
+| `<data>/run/harness-update.lock` | `flock`, held for the run — the kernel releases it if the worker dies. ONE lock for every harness, because the installs share the global npm prefix |
 
-- **`POST /api/harness/update`** answers `202 {started, job}` in milliseconds; a second press while a record says `finishedAt: null` with a live pid is a **`409`**, read from disk, so a second tab and a second server instance refuse it too.
-- **`GET /api/harness/update/status`** is the poll (`{job}`; `null` is "nothing ever ran", never a 404). It also **applies the post-install side effects once** — `forgetProbe`, `forgetCliVersion`, and the launch-line repoint — because those read the database the worker does not own; `applied: true` is the marker that it happened.
+- **`POST /api/harness/update`** answers `202 {started, queued, job}` in milliseconds. A second press for the SAME harness is a **`409`** naming its record; a press for a DIFFERENT harness is `202` with `queued: true`, and the record carries `queuedAt` instead of a pid. The decision is read from disk, so a second tab and a second server instance agree.
+- **`GET /api/harness/update/status`** answers `{jobs}` — one record per harness, an empty array for "nothing ever ran" (never a 404). It runs the same pass the ticker runs: settle a run that died, apply the post-install side effects once (`forgetProbe`, `forgetCliVersion`, the launch-line repoint, `applied: true` as the marker), then start the oldest WAITING record when nothing is installing.
+- **`update-queue.server.ts` owns the queue and its clock.** The ticker (2 s, `globalThis`-anchored, `unref`'d) exists only while a record is unfinished, so a queued run starts with the About card CLOSED and after a server restart (`runAfterListenTasks` pumps once at boot). Every read-decide-write over the records goes through one promise chain — two presses arriving together are one decision, not two "nothing is running" reads that both spawn.
+- **A QUEUED record is never "dead".** `jobQueued` is `finishedAt: null && pid: null && queuedAt != null`; the dead-run settlement skips it, because nothing was ever spawned for it. The worker clears `queuedAt` when it takes the record over.
 - **The worker's kill bound is 30 minutes PER STEP**, not five for the whole run, and it stops at the first failure. Output is appended as it arrives (throttled to 400 ms), so the dialog can name the step it is on (`adapter`, then `Claude Code`).
 - **A record whose pid is gone is settled by the next read**, not polled forever: `finishedAt` is written with `ok: false` and the message says the install may still have completed, because a dead reporter is not proof the command failed. The first 15 s after `startedAt` are exempt — that is the window between the record and the worker's pid handshake.
+- **A settled run is not necessarily `done`:** `probe: 'pending'` keeps both the ticker and the dialog's poll alive until the post-install probe answers (see the paragraph above), so `jobMoving` — not `finishedAt` alone — is what "keep following" means.
+- **The rows show it:** the installing row says `Installing <step>…`, the waiting row says `Queued — starts when the install running now finishes`, both keep `View log` for their OWN record, and pressing a row that is waiting is disabled rather than a second refusal (measured in Chromium: both lines on screen at once).
 
 **The install passes `--allow-scripts=<package>`, per package.** npm 11 blocks lifecycle scripts by default, and `@anthropic-ai/claude-code` needs its postinstall to unpack the native binary — measured on this machine: `bin/claude.exe` was left as a 500-byte stub printing `Error: claude native binary not installed.`, and `claude update` then failed with `update_apply_native_binary_missing` (recorded in `~/.claude/.last-update-result.json`). Blanket script execution is not the fix; the flag names the one package whose vendor scripts this install is for.
 
-Pinned by `update-job-store.test.ts` (atomic replace, a foreign JSON file reads as "no job", live pid vs dead pid, the start grace, and a settled run left alone), `update-worker.test.ts` (runs the real worker in a child process: every step in order, the first failure ends the run, a held lock refuses the second install), `update.test.ts` (the refusals: unknown harness, vendor-managed, and the `409` for a run in flight) and `use-harness-update.test.ts` (a `202` starts following, a `409` is a refusal, an in-flight run is adopted on open, a finished record is history).
+Pinned by `update-job-store.test.ts` (atomic replace, a foreign JSON file reads as "no job", live pid vs dead pid, the start grace, a queued record neither in flight nor dead, and a settled run left alone), `update-queue.test.ts` (the refusal is per harness; a press while another installs writes a waiting record and starts nothing; the oldest waiting record goes next; the waiting run is handed to a real worker once the run ahead settles — the worker is detached, so its own record is the only way to observe it), `update-worker.test.ts` (runs the real worker in a child process: every step in order, the first failure ends the run, a held lock refuses the second install), `update.test.ts` (the refusals: unknown harness, vendor-managed, same-harness in flight, same-harness already queued, and the two-record status payload) and `use-harness-update.test.ts` (a `202` starts following, a second harness is accepted as queued and BOTH settles are reported once each, a `409` is a refusal, an in-flight run is adopted on open, a finished record is history).
 
 **The probe's agent version is not always the package version.** `dsh` answers
 `deepseek-harness-acp 0.0.1` from `initialize` while `dsh --version` is
@@ -1326,7 +1346,7 @@ change knows whether it is filling a hole or re-deciding a choice:
 | Cancellation | `session/cancel` answers every parked approval with `cancelled`; `$/cancel_request` answers the named one; an agent's `-32800` answer closes the turn as cancelled rather than as an error. |
 | Terminals | Not advertised: there is no bridge from an ACP terminal to the timeline, and advertising one would route shell work into a terminal the user cannot see. |
 | Agent Plan | `plan` entries feed the Todos topic through `buildAcpTodos`. |
-| Session Modes | A `mode` config selector when published; otherwise the legacy `modes` list is synthesized into the same selector and writes go to `session/set_mode`. An agent-initiated `current_mode_update` updates the mirror and the persisted plan flag. |
+| Session Modes | A `mode` config selector when published; otherwise the legacy `modes` list is synthesized into the same selector and writes go to `session/set_mode`. The composer offers the whole ladder in a dropdown (except `omp-acp`, which keeps the Plan toggle for its default/plan pair); a pick POSTs `set_mode`, flips optimistically, rolls back on refusal, and `mode_changed`/`config_changed` re-reads the authoritative value. An agent-initiated change also updates the persisted plan flag. |
 | Session Config Options | Select options are adopted as published. `boolean` is not advertised because the selector UI is select-only, and an agent must not send a type the client cannot render. |
 | Slash Commands | `available_commands_update` feeds the composer's `/` pool; a command is sent as ordinary prompt text, exactly as the spec defines. |
 | Extensibility | `_meta.steering` is read at the result root; unknown methods answer `-32601`; unknown notifications are ignored. |
