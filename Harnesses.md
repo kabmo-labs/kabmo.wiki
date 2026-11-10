@@ -1267,6 +1267,134 @@ a tool-first turn shares it, `reset()` gives a new one). A short answer still
 arrives in a burst because `agy` finishes generating it first; that is the
 agent's cadence, not a transport defect.
 
+### The client side of ACP: advertise only what Kabmo answers
+
+`initialize` used to send `clientCapabilities: {}`. That is legal, but it told
+every agent that this client could not read or write a file, so an adapter that
+routes edits through the client had to refuse them. The advertisement is now
+`client-capabilities.ts`:
+
+| Advertised | Why |
+|---|---|
+| `fs.readTextFile` / `fs.writeTextFile` | `client-fs.ts` serves both against the session's workspace |
+| `session.notices` | `AcpFrameMapper` already renders `notice`, and the turn gate was moved so a notice sent between turns is not dropped |
+
+Everything else is deliberately absent, and each omission is a promise Kabmo
+cannot keep: `terminal` (no bridge surfaces a terminal's live output in the
+timeline), `elicitation` (no form/URL dialog), `auth.terminal` (Kabmo does not
+reproduce the agent's launch line interactively), `session.configOptions.boolean`
+(the selector UI is select-only) and `session.compaction` (no renderer). An
+advertised capability the client cannot serve parks a turn on a call nobody
+answers — the same failure the explicit refusal exists to prevent.
+
+Two details are load-bearing:
+
+- **Containment, not string prefixes.** Every fs path must be absolute and must
+  survive `pathHolds(session.cwd, path)`, which canonicalizes symlinks and the
+  nearest existing ancestor. A symlink inside the workspace that points at
+  `/etc/hosts` is outside and gets `-32602`; a missing file gets `-32002`.
+  `line`/`limit` are 1-based, and a write creates the file and its parents.
+- **A refusal carries the spec's code.** An unimplemented method answers
+  `-32601`, not `-32603`: an agent decides from the code whether to fall back.
+
+`assertProtocolVersion` accepts 1 and 2 and refuses anything else by name; the
+connection is not parsed as v1 when the peer says v3.
+
+Verified with a scripted ACP agent over a real pipe (the agent echoed the
+received `clientCapabilities`, then read a file through `fs/read_text_file` and
+got its contents back), and with a real `omp 18.18.6` `initialize` + `session/new`
+against the new advertisement.
+
+### What every v1 page means on this transport
+
+The protocol is one document per surface. This is the state of each, so a future
+change knows whether it is filling a hole or re-deciding a choice:
+
+| Page | State |
+|---|---|
+| Overview / Transports | stdio, newline-delimited JSON-RPC. Non-JSON stdout lines are skipped (measured: `opencode acp` prints plugin-boot logs first). |
+| Initialization | Major version checked; client advertises `fs` + `session.notices`, nothing it cannot answer. |
+| Authentication | `authMethods` are read into the probe (the blocked card names them), but there is no login control yet; `authenticate` / `logout` are not called. |
+| Session Setup | `new`, `load` and `resume` are capability-gated. `session/close` exists but is not called (Kabmo kills the process); `additionalDirectories`, `systemPrompt` and MCP servers are never sent. |
+| Session List | `session/list` exists in `verbs.ts`; no screen imports agent history and `nextCursor` is dropped, so pagination is unused. |
+| Session Delete | `session/delete` runs on chat deletion when the live agent advertised it; a failure is logged, never substituted for success. |
+| Prompt Turn | Chunks, usage and notices; stop reasons forwarded. Compaction updates are not advertised, so a spec-compliant agent falls back to a normal message. |
+| Content | Prompts carry text and, when the agent advertised `image`, images. Tool output and chunks expose embedded-resource text and name resource links. Audio is never sent. |
+| Tool Calls | `tool_call_update` merges as a PATCH; `diff` blocks become the Edit panel; permission requests park and are answered (or `cancelled` on Stop). Embedded terminal content is not rendered because terminals are not advertised. |
+| Elicitation | Not advertised: no form/URL dialog exists, and advertising it would park the agent on a question nobody draws. |
+| File System | Both methods served inside the session root. |
+| Cancellation | `session/cancel` answers every parked approval with `cancelled`; `$/cancel_request` answers the named one; an agent's `-32800` answer closes the turn as cancelled rather than as an error. |
+| Terminals | Not advertised: there is no bridge from an ACP terminal to the timeline, and advertising one would route shell work into a terminal the user cannot see. |
+| Agent Plan | `plan` entries feed the Todos topic through `buildAcpTodos`. |
+| Session Modes | A `mode` config selector when published; otherwise the legacy `modes` list is synthesized into the same selector and writes go to `session/set_mode`. An agent-initiated `current_mode_update` updates the mirror and the persisted plan flag. |
+| Session Config Options | Select options are adopted as published. `boolean` is not advertised because the selector UI is select-only, and an agent must not send a type the client cannot render. |
+| Slash Commands | `available_commands_update` feeds the composer's `/` pool; a command is sent as ordinary prompt text, exactly as the spec defines. |
+| Extensibility | `_meta.steering` is read at the result root; unknown methods answer `-32601`; unknown notifications are ignored. |
+| Security Considerations | fs paths are canonicalized and root-checked; agent-authored text is rendered through the app's existing Markdown surface; no agent-supplied URI is fetched. |
+| Errors | Codes survive as `AcpRequestError`; refusals to the agent use `-32601`, `-32602`, `-32002`, `-32603`. |
+| Schema | Only the fields Kabmo reads are typed (`protocol.ts`), deliberately, so an adapter's newest field is not a compile error. |
+
+### v1 and v2 side by side: one internal model, an adapter at the boundary
+
+Kabmo sends `protocolVersion: 2` as its latest version, but the request also
+carries the v1 field names (`clientCapabilities`, `clientInfo`). Migration says a
+v1 agent reads a v2 request WITHOUT those fields and loses the client's file
+system support, so carrying both is what lets a v1 peer answer 1 and still see
+what it understands; a v2 peer ignores the v1 names as unknown fields. A strict
+v1 peer that rejects version 2 gets one clean v1 retry — allowed because the
+connection is still uninitialized — and no retry happens for a dead process or a
+timeout.
+
+Internally the model stays v1-shaped; `v2.ts` translates at the process
+boundary:
+
+- **initialize** — role-agnostic `info`/`capabilities` become `agentInfo`/
+  `agentCapabilities`; object support markers become booleans; `capabilities.session`
+  implies list/resume/close; `session.delete` and `additionalDirectories` keep
+  their markers; `authMethods.methodId` becomes `id`. `capabilities._meta` is
+  merged where steering is read.
+- **session setup** — `configId`/`groupId` become `id`/`group`; initial
+  `availableCommands` are adopted; v2 restore calls `session/resume` and never
+  `session/load` (removed in v2), keeping the chat's agent id.
+- **updates** — whole-message `agent_message`/`agent_thought` upserts and
+  `tool_call_content_chunk` are applied to the same accumulator; v2's single
+  `tool_call_update` creates on first sight; `paused` stays open and `cancelled`
+  is final; `plan_update` feeds the same Todos topic; `state_update` goes to the
+  turn machine instead of the mapper; terminal/compaction updates are ignored
+  (no renderer).
+- **prompt lifecycle** — `AcpTurns.completion = 'state'`: the `session/prompt`
+  response only acknowledges insertion (`messageId`), and an idle `state_update`
+  ends the turn. An idle `stopReason: "error"` becomes the failed outcome with
+  the agent's message; `-32800` before insertion is a failure, after insertion it
+  cannot be returned. v2 does not infer failure from an idle without a stop
+  reason, so the v1 "silent answer is a failure" verdict is gated to
+  `completion === 'response'`.
+- **permissions** — the required `title` plus a `tool_call`/`command` `subject`
+  are normalized into the v1 `toolCall` the approval queue and access tiers
+  already understand.
+- **config writes** — `session/set_config_option` adds v2's required
+  `type: "id" | "boolean"`; `session/set_mode` is never called on v2 because
+  modes are config options there.
+- **client APIs** — v2 removed `fs/*` and `terminal/*`; the v2 advertisement is
+  `capabilities: {}`, so nothing is promised that v2 does not define.
+
+Verified with a scripted v2 agent over a real pipe: v2 negotiated, initial
+config/commands adopted, streaming message + tool + plan produced the same frame
+types as v1, and `state_update idle` closed the turn with `end_turn`. A real
+`omp 18.18.6` still negotiates 1 through the same hybrid request and keeps
+`session/load`.
+
+Deliberately outside this adapter, because the surface does not exist yet:
+elicitation (`elicitation/create`), `auth/login`/`auth/logout` (auth methods are
+normalized for the probe but no login control), Agent-owned terminal rendering
+(`terminal_update`/`terminal_output_chunk` are ignored), compaction rendering,
+and `session/close` (Kabmo kills the process). v2 background activity that keeps
+updating after `idle` is also dropped by the turn gate: Kabmo's timeline has no
+open message to attach it to, and pretending it were foreground would resurrect
+a finished turn. `session/cancel` answers every parked approval, including one
+v2 would keep open because it belongs to listed background work; the background
+list is not tracked.
+
 ## Settings → Harnesses, in its own sidebar group
 
 The page is one section per harness: the mark, the transport, the probed
@@ -1366,8 +1494,12 @@ Three rules the code owes:
   and the layout name, and the next `session/load` sends the id the agent
   actually resumed into.
 
-A harness whose probe says it cannot `session/load` is refused in words, because
-the only alternative is a fresh agent session under an old chat's id.
+A harness whose probe advertises neither `session/load` nor
+`sessionCapabilities.resume` is refused in words, because the only alternative is
+a fresh agent session under an old chat's id. When `loadSession` is absent but
+`resume` is present, the handshake calls `session/resume` instead: it replays
+nothing and creates nothing, so the chat keeps the agent id and only the config
+state the reply carries is adopted.
 
 Pinned by the two cases in `routes/agent/command.test.ts`: a retired id keeps its
 404 and spawns nothing, and a recorded non-omp chat reaches its OWN launch line
