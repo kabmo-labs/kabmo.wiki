@@ -31,6 +31,7 @@ measurement gets relitigated in the next session.
 | 16 | [Multi-harness research](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M16-harnesses-research.md) | the measured ACP/RPC capability matrix for nine agent harnesses | done |
 | 17 | [Multi-harness design](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M17-harnesses-design.md) | one transport per harness: per-harness tabs, the sidebar mark, per-harness settings | done |
 | 18 | [Centre terminal](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M18-centre-terminal.md) | xterm versus Ghostty, measured, for a terminal beside the timeline | planned |
+| 21 | [Terminal emulator migration](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M21-terminal-ghostty-web-migration.md) | the right-panel terminal moved from xterm.js to ghostty-web, with the theme, cell-box, fit and grid workarounds it needed | partial |
 
 ## Still owed
 
