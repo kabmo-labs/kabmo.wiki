@@ -62,13 +62,18 @@ but the adapters' own fork reads the same store and handles sidechains/turns, so
 a second implementation would drift. `kimi` is the one agent whose CLI fork IS
 file surgery (turn-index truncation), but its ACP surface does not expose it.
 
-**The button follows the same fact.** `canForkAt(harness, role)`
-(`shared/lib/chat/timeline/fork-anchor.ts`) gates the row's Fork control: omp
-draws it on a user turn and on the run footer, claude/codex on the run footer
-only, and every other harness draws none — the whole-chat fork is the composer's
-"Fork from" picker, not a per-row button. `MessageList` passes the session's
-harness down to `ChatMessageItem` and `RunFooter`, so the control cannot appear
-on a row the send path would refuse (`anchor_unsupported`).
+**The button follows the same fact.** `forkCapability(harness)`
+(`shared/lib/harness/fork.ts`) is the one model: `message` (omp, claude, codex),
+`tip` (opencode, minimax, zcode) or `none` (qwen, dsh, antigravity, pi,
+command-code). `canForkAt(harness, role)` gates the row's Fork control — omp on
+a user turn and on the run footer, claude/codex on the run footer only, and
+`tip`/`none` on neither. The whole-chat fork is the session menu's **Fork chat**
+(`canForkChat`, probe-authoritative: an agent that does not advertise
+`session/fork` gets no item), which opens the same pending composer with no
+anchor — that is the only fork entry point for a `tip` harness. `MessageList`
+passes the session's harness down to `ChatMessageItem` and `RunFooter`, so the
+control cannot appear on a row the send path would refuse
+(`anchor_unsupported`).
 
 **`omp` over RPC is the default and is not a CHOICE**, so `catalog.ts` marks it
 `builtIn: true`. Three surfaces read that flag:
