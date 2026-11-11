@@ -313,6 +313,40 @@ Pinned by `acp/session-reaper.test.ts` (decision + wiring) and smoke-tested
 against a real `omp acp`: `idleDestroyMs: 1500` reclaimed the child 1.5 s after
 the handshake and `isAlive()` went false.
 
+### A pending chat warms its agent — the PROCESS, never a session
+
+Opening a new chat used to pay the agent's boot on the first prompt. omp's RPC
+child had a prewarm pool; every ACP agent had none, so picking `claude` from the
+composer's tab strip and typing was followed by a cold spawn.
+
+Two pools now exist (`routes/agent/prewarm.ts` picks one by `harness`), and the
+client fires the request at the earliest moment each fact is known: the sidebar's
+New Session click warms omp, a New Chat card opened from an ACP chat warms THAT
+agent, and `pending-warmup.ts` re-fires when the composer's harness or Plan pick
+moves (the server recycles an entry that can no longer serve the request).
+
+**The ACP pool warms a process and stops at `initialize`.** Measured on
+`omp-acp`: ~1 ms spawn, ~100 ms `initialize`, ~80-120 ms `session/new`. Warming
+through `session/new` was tried and reverted — `omp-acp` writes its session JSONL
+at that moment, Kabmo's sidebar scans that directory, and a warm child nobody
+claimed appeared as an empty chat row (measured: the file lands before any
+prompt and outlives the child). So the claim adopts the process and the session
+that owns it runs the same `session/new` and config writes a cold spawn does.
+
+Why it can be warmer than omp's pool: omp's modes ride the spawn ENVIRONMENT and
+are read once, so an entry whose selection differs is killed. ACP applies model,
+thinking, mode and the approval tier after `session/new`, so ONE warm process
+serves any pick. Smoke-tested against a real `omp acp` with an isolated DB:
+prewarm settled in 99 ms with zero session files; `startAcpSession` with
+`claimPrewarmed` adopted that same child in 89 ms (cold: 208 ms) and landed
+`mode: plan` plus `accessMode: yolo` on it.
+
+The pool is keyed by harness + cwd, replaces a candidate the operator left (one
+pending chat runs one agent), and disposes an unclaimed entry after `IDLE_REAP_MS`
+— `restartPrewarmedAcpSessions` disposes them on an engine reload/update too.
+Pinned by `acp/prewarm.test.ts` (single adoption, dead child, failed-spawn retry,
+sibling replacement, recycle).
+
 ### About names the agents, and links to their pages
 
 About used to answer "which product am I running?" for two products. It now runs
