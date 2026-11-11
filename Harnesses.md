@@ -31,6 +31,45 @@ successor — listing both would offer a dead agent beside its replacement and
 split one Google account across two tabs. The harness COUNT did not grow: exactly
 one Google adapter is advertised, asserted by `catalog.test.ts`.
 
+### Fork: what each agent can actually do
+
+Standard ACP has **no fork point**: `ForkSessionRequest` carries only
+`sessionId`/`cwd`/`mcpServers`/`additionalDirectories`/`configOptions`/`systemPrompt`,
+and the session-fork RFD lists a message id as a *future* extension. Two
+JetBrains-maintained adapters implement it today as the AIR extension
+`_meta.jetbrains.air.fork = {version: 1, messageId}` (gate: none). Everything
+else forks the whole session, so Kabmo refuses an anchored request there
+(`anchor_unsupported`) instead of silently handing back the tip.
+
+| Harness | `session/fork` | Fork point | Transcript store | Kabmo path |
+|---|---|---|---|---|
+| `omp-rpc` / `omp-acp` | yes (omp-acp 18.18.8) | any turn | `~/.omp/agent/sessions/<project>/<ts>_<id>.jsonl` | **file cut** (`cutIndexFor` + `buildTruncatedBody`) |
+| `claude` | yes (0.106.0) | assistant message | `~/.claude/projects/<slug>/<session-id>.jsonl` (`parentUuid` chain, sidechains) | **AIR `_meta`** |
+| `codex` | yes (adapter advertises `fork: {}`) | the turn holding the message | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (`session_meta` + items) | **AIR `_meta`** |
+| `opencode` | yes (1.19.5) | **REST only**: `session.fork {before\|through}`; the ACP adapter calls it with no boundary | SQLite `~/.local/share/opencode/opencode.db` (`session`/`message`/`part`) | whole over ACP; an anchor would need the REST server, which Kabmo does not run |
+| `zcode` | yes (0.83.3) | `target: {kind: "latestCheckpoint"}` only | `~/.zcode/cli/db/db.sqlite` + `rollout/model-io-*.jsonl` | whole / latest checkpoint |
+| `minimax` | yes | runtime has `assistantDisplayMessageId`; the ACP handler passes none | `~/.minimax/v2/sqlite/runtime-state.sqlite` | whole over ACP |
+| `kimi` | **no** — ACP `fork_session` raises `NotImplementedError` | CLI-only file fork (`wire.jsonl`/`context.jsonl` truncated at a turn index) | `~/.kimi/.../wire.jsonl` | none over ACP |
+| `qwen` | no `session/fork` in the ACP agent (only subagent forks) | — | `~/.qwen/sessions` | none |
+| `dsh` | no (measured: `close/list/resume` only) | — | `~/.dsh/sessions/<project>/<id>/session.v4.jsonl.zstd` | none |
+| `antigravity` | no (measured 1.5.3: `forkSession: false`) | — | not inspected | none |
+| `pi` | no (probe blocked; research: `list/delete` only) | — | `~/.pi/agent` | none |
+| `command-code` | no (research: `list/resume/close`) | — | not inspected | none |
+| `cursor` | unknown (closed source, not installed) | — | `~/.cursor/projects` | none |
+
+File surgery on claude/codex is possible in principle — both stores are JSONL —
+but the adapters' own fork reads the same store and handles sidechains/turns, so
+a second implementation would drift. `kimi` is the one agent whose CLI fork IS
+file surgery (turn-index truncation), but its ACP surface does not expose it.
+
+**The button follows the same fact.** `canForkAt(harness, role)`
+(`shared/lib/chat/timeline/fork-anchor.ts`) gates the row's Fork control: omp
+draws it on a user turn and on the run footer, claude/codex on the run footer
+only, and every other harness draws none — the whole-chat fork is the composer's
+"Fork from" picker, not a per-row button. `MessageList` passes the session's
+harness down to `ChatMessageItem` and `RunFooter`, so the control cannot appear
+on a row the send path would refuse (`anchor_unsupported`).
+
 **`omp` over RPC is the default and is not a CHOICE**, so `catalog.ts` marks it
 `builtIn: true`. Three surfaces read that flag:
 
