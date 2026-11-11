@@ -1758,6 +1758,15 @@ mode is still the agent's own selector.
 
 ---
 
+## Adding a harness
+
+- **A harness is a row, not a build.** `custom_harnesses` holds `{ id, label, initial, command, env, note }`; `src/server/lib/harness/custom.server.ts` loads it into a process-wide registry and publishes a descriptor to the shared catalog. The ACP transport was already generic — a launch line is a command vector, the handshake is one implementation, and the settings page reads `/api/harness` — so nothing in the session path is per-agent.
+- **`HarnessId` is open, the built-in tables are not.** `HarnessId = BuiltinHarnessId | (string & {})` keeps autocomplete and typo errors for the shipped ids while letting a runtime id through. Tables that must be COMPLETE (`HARNESS_CATALOG`, `HARNESS_MCP_FACTS`) are keyed by `BuiltinHarnessId`; tables that may be partial (`HARNESS_LAUNCH`, provider/update facts) stay `Partial<Record<HarnessId, …>>`.
+- **Every fact has a fallback, and each one is a decision.** MCP delivery → `acp` (the only transport the add form offers); provider facts → `kind: 'none'` (no registry editor); update facts → none (no Update button); fork → `none` (the probe is still authoritative for `session/fork`); local transcript → `false` (no rewind, no message-anchored fork). A custom harness therefore gets the generic ACP behaviour instead of a crash on an undefined table entry.
+- **Launch resolution reads the registry.** `launchFromConfig`/`resolveLaunch`/`commandAvailable` use `HARNESS_LAUNCH[id] ?? customLaunch(id)`, and `openAcpSession` awaits `ensureCustomHarnesses()` before asking — the resolver is synchronous, the row is not. The boot loads the registry before any probe or spawn.
+- **A removed harness is still named.** `knownHarness` keeps any well-formed id even when no descriptor exists, so a chat that ran on a deleted harness reports that id and the resume path refuses with "No launch command is configured for X" instead of silently rewriting the chat to `omp-rpc`. Removal deletes the definition, its config key, its probe row and its disabled entry; it does NOT delete `harness_sessions`.
+- **The UI is roster-driven.** `/api/harness` returns `custom: true` and `initial`; the client registers the descriptors before rendering, `HarnessGlyph` draws the initial when there is no vendor mark, and the settings sidebar rebuilds its HARNESSES section from the live roster (`settingsCategoriesFor`) rather than the build's static list. Settings → Harnesses → **Add an ACP harness** is the only writer.
+
 ## What is not built yet
 
 - `session/list` import: discovering chats an agent already holds from its own
