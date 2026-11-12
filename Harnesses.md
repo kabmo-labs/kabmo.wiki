@@ -23,6 +23,8 @@ This page is the map of how the shipped code is arranged, and why.
 | `command-code` | ACP over stdio (`cmd acp`) | Command Code's own agent. Measured: 0.77 s handshake, 43 ms `session/new`, **96 models · 4 thought levels**, `list`/`resume`/`close` advertised. Needs `cmd login`; todos are off until `cmd mods enable todos -g` |
 | `antigravity` | ACP over stdio (`agy acp`) | Google's agent, **replacing the retired `gemini`**. Sign in once with `agy` (or `agy acp --login`); one process serves one project |
 | `zcode` | ACP over stdio (`zcode-acp-server`) | Z.ai's agent. The vendor CLI has **no `acp` subcommand**, so the launch line is the community bridge that spawns `zcode app-server --stdio`. Measured through Kabmo's own client on 0.82.3: **1 model · 3 thought levels · 5 modes**, `list`/`resume`/`fork` advertised, steering supported. A chat needs a ZCode runtime: the desktop app, or `zcode-app-cli` on PATH (`ZCODE_BIN` for a custom install). Custom providers live in `~/.zcode/v2/provider_config.json`; `ZCODE_BIN`/`ZCODE_HOME` still decide which install and data root the bridge drives |
+| `grok` | ACP over stdio (`grok agent stdio`) | xAI's Grok Build CLI. It ships its own ACP server (`grok agent stdio`), driven **without** `--always-approve` so tool approvals still arrive as `session/request_permission` and Kabmo's access tiers decide. Measured on 1.0.77: `loadSession: true`, `sessionCapabilities` list/resume/close, `mcpCapabilities` stdio+http+sse, `authMethods: grok.com` (a signed-out handshake answers `session/new` with "Authentication required"). Sessions return standard `configOptions` plus a `models` block (`currentModelId` + `availableModels`). `grok login` is needed once for xAI's own models, while a BYOK `[model.<name>]` table in `~/.grok/config.toml` (`base_url` + `api_key`) runs **without** a login — measured end to end: `currentModelId: "kenari"`, prompt returned `end_turn` on `deepseek-v4-1-flash` (11 787 in / 3 out) with text `hello`. By contrast, `GROK_MODELS_BASE_URL` + `XAI_API_KEY` alone still answered "Not signed in" |
+| `jcode` | ACP over stdio (`jcode acp`) | The Rust agent from jcode.sh ships its own ACP adapter (`src/cli/acp.rs`), backed by the Jcode daemon; `session/load` and `session/resume` are implemented, `session/fork` is not. Configure a provider once in `~/.jcode/config.toml` (`jcode provider add …`; API keys go to `~/Library/Application Support/jcode/` on macOS, `~/.config/jcode/` on Linux) |
 | every other | ACP over stdio | measured: all of them ship it, so one adapter covers them all |
 
 **`gemini` is gone; `antigravity` holds its slot.** Google deprecated Gemini CLI
@@ -56,6 +58,8 @@ else forks the whole session, so Kabmo refuses an anchored request there
 | `pi` | no (probe blocked; research: `list/delete` only) | — | `~/.pi/agent` | none |
 | `command-code` | no (research: `list/resume/close`) | — | not inspected | none |
 | `cursor` | unknown (closed source, not installed) | — | `~/.cursor/projects` | none |
+| `jcode` | **no** — ACP server implements `load`/`resume` only | — | not inspected | none |
+| `grok` | no (measured 1.0.77: `sessionCapabilities` = list/resume/close, no fork; the CLI has an `x.ai/session/fork` extension) | — | `~/.grok/` session store | none |
 
 File surgery on claude/codex is possible in principle — both stores are JSONL —
 but the adapters' own fork reads the same store and handles sidechains/turns, so
@@ -65,7 +69,7 @@ file surgery (turn-index truncation), but its ACP surface does not expose it.
 **The button follows the same fact.** `forkCapability(harness)`
 (`shared/lib/harness/fork.ts`) is the one model: `message` (omp, claude, codex),
 `tip` (opencode, minimax, zcode) or `none` (qwen, dsh, antigravity, pi,
-command-code). `canForkAt(harness, role)` gates the row's Fork control — omp on
+command-code, jcode, grok). `canForkAt(harness, role)` gates the row's Fork control — omp on
 a user turn and on the run footer, claude/codex on the run footer only, and
 `tip`/`none` on neither. The whole-chat fork is the session menu's **Fork chat**
 (`canForkChat`, probe-authoritative: an agent that does not advertise
