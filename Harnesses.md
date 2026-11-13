@@ -1062,6 +1062,33 @@ Pinned by `auto-probe.server.test.ts`: a switched-off harness and the built-in
 transport never reach the availability check, an unresolvable command is skipped,
 every target's answer is stored, and one failing probe does not stop the pass.
 
+### Availability is a lookup over the REPAIRED PATH, not `Bun.which`
+
+A login-entry launch hands the server a minimal PATH. Measured on this machine:
+`~/Library/LaunchAgents/dev.kabmo.tray.plist` carries no `EnvironmentVariables`,
+so `launchctl print gui/$UID/dev.kabmo.tray` reports
+`default environment PATH => /usr/bin:/bin:/usr/sbin:/sbin`. Under that PATH
+`Bun.which('npx')` and `Bun.which('omp')` both answer null while
+`/opt/homebrew/bin/npx` and `~/.bun/bin/omp` are installed — so the first boot
+after login logged `[harness] probed on boot: omp-acp` (omp survived only through
+`resolveOmpBin`'s own fallback list) and every `npx`-launched harness read
+`not installed`. Starting Kabmo from a terminal inherited the shell's PATH and
+probed the whole roster; a restart spawned BY the launchd-started server
+inherited the same minimal PATH and did not repair it.
+
+The spawn side was already repaired (`withToolchainPath` in the ACP stdio
+transport), which is why "not installed" and "runs fine" could both be true. The
+resolution side now uses the same repair: `whichOnToolchainPath`
+(`src/server/lib/fs/toolchain-path.ts`) is the one lookup `commandAvailable`,
+`harnessRequirementMet`/`resolvable`, `resolveOmpBin`, the update queue's agent
+check and `cliVersion` all use. `cliVersion` executes the RESOLVED absolute path,
+because a bare name that passes the check still fails the spawn under a minimal
+PATH. Verified end to end: `env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin bun
+src/cli/kabmo.js serve --prod` logged
+`[harness] probed on boot: omp-acp, claude, codex, opencode, dsh, antigravity, pi, zcode, jcode`.
+Pinned by `toolchain-path.test.ts` (a binary that exists only in `~/.bun/bin` is
+found while the inherited PATH cannot see it).
+
 ### Probing spawns an agent, so it never happens on a page load
 
 `GET /api/harness` answers from the cache (30 min TTL before a record is labelled
