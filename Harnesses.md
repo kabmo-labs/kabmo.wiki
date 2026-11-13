@@ -561,6 +561,33 @@ The tab strip's own view is deliberately NOT the source: `harness` is a SPAWN
 property that decides the transport, the model list and every capability, so it
 has one owner per chat — the sidebar row once spawned, the pick before that.
 
+### The access tier is remembered PER HARNESS, and its copy follows the transport
+
+The composer's access chip drew omp's three tiers on every harness and stored
+one global value (`omp_access_mode`). Two things were wrong with that:
+
+- **The same three words are a different control on ACP.** omp's tier IS the
+  approval gate (`--approval-mode` over RPC, `tools.approvalMode` over ACP).
+  Another agent decides which calls it asks about (`session/request_permission`)
+  and Kabmo's tier only decides which of those arrive as a dialog
+  (`acp/permissions.ts` → `autoApproval`). It can loosen the agent's own policy
+  and never tighten it, and `tools.restrictedFolders` does not exist there — so
+  the omp copy ("except a restricted folder, which always asks") was a promise
+  this transport cannot keep.
+- **The value leaked across a harness switch.** `Full bypass` picked on omp
+  followed the operator to `claude`, whose approvals were then auto-answered —
+  a grant nobody made for that agent.
+
+`access-mode.ts` now keeps the pick per harness (`harness_access_modes`), with
+omp's own entry mirrored into `omp_access_mode` because the server reads that
+key as its spawn-time default for the paths that carry no explicit pick (a
+scheduled task, a child spawn, a held prompt). Every other harness starts at
+`always-ask` until the operator picks one FOR IT. `accessLevelCopy(harness)`
+switches the descriptions and adds the disclaimer under the list. Measured in
+the browser: `Full bypass` on `claude`, switch to `omp` → `Always ask`, switch
+back → `Full bypass`; the stored map read
+`{"omp-rpc":"always-ask","claude":"yolo"}`.
+
 ### The run's mark names the agent, and the spawn's answer covers the gap
 
 The generating indicator and the AI answer footer both hardcoded lucide's `Bot`.
