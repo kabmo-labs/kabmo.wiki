@@ -17,7 +17,6 @@ Environment variables, read from `.env` (see
 | `KABMO_OMP_BIN` (`OMPCHAMBER_OMP_BIN`) | — | Explicit `omp` binary path |
 | `KABMO_MARKETPLACE_DIR` / `KABMO_BUNDLED_MARKETPLACE_DIR` | — | Override where plugin marketplaces are read from |
 | `PI_CONFIG_DIR` / `PI_CODING_AGENT_DIR` | `~/.omp` | Oh-My-Pi config root overrides |
-| `SKILLS_API_URL` | `https://skills.sh` | Skills catalog source |
 | `NPM_CONFIG_REGISTRY` | `https://registry.npmjs.org` | Registry the update check reads |
 
 Runtime state, sessions and settings live in SQLite (`~/.kabmo/db.sqlite`), the single source
