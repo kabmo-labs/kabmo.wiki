@@ -22,6 +22,7 @@ history behind each rule, which is the part that stops it being undone.
 | [Installation, CLI and running instances](Installation) | install, update, every CLI command and flag, tray, login entry, ports and multiple instances |
 | [Configuration](Configuration) | environment variables, the SQLite state, `MOCK` vs real data |
 | [Security](Security) | opt-in password, sessions, TLS, origin checks, the login screen |
+| [Connect, tunnels and pairing](Connect-and-Tunnels) | Tailscale Serve, named Cloudflare tunnels, QR pairing, per-device tokens, route order |
 
 ## How it is built
 

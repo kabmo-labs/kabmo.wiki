@@ -12,8 +12,11 @@ kabmo serve --tls --ui-password …      # HTTPS, cookie gains Secure
 ```
 
 - **Password** — argon2id, verified in constant time. Login is throttled per socket address
-  (10 per 5 minutes, then a 15-minute lockout); `x-forwarded-for` is deliberately not trusted, so a
-  forged header cannot buy a fresh budget.
+  (10 per 5 minutes, then a 15-minute lockout). `x-forwarded-for` is read **only when the socket
+  itself is loopback** — the case a tunnel creates, where every client would otherwise share one
+  budget and ten failures from an attacker would lock the owner out. A direct remote connection
+  still keys on its own socket address, which a caller cannot forge. See
+  [Connect, tunnels and pairing](Connect-and-Tunnels).
 - **Sessions** — a stateless HMAC token in a cookie named per port (`omp_session_<port>`), because
   browsers key a cookie jar by host and ignore the port. `HttpOnly`, `SameSite=Lax`, and `Secure`
   whenever the request arrived over https — including through a proxy that sets
@@ -24,9 +27,12 @@ kabmo serve --tls --ui-password …      # HTTPS, cookie gains Secure
   the machine's LAN addresses) into `~/.kabmo/tls/`. Your browser warns once, then the
   connection is encrypted. Without it, a password and the session cookie cross the network in
   cleartext, which is what `--lan` warns about.
-- **No TLS locally?** A tunnel terminates TLS at the edge and needs no certificate:
-  `cloudflared tunnel --url http://127.0.0.1:3000`. Verified end to end — login, the API gate, SSE
-  and the terminal WebSocket all work through the public URL, in dev and in the production build.
+- **No TLS locally?** A tunnel terminates TLS at the edge and needs no certificate. Prefer
+  **Tailscale Serve**, which terminates TLS on this machine with a certificate the platform already
+  trusts — so every shell accepts it, the origin becomes a secure context (dictation, clipboard,
+  service worker), and Tailscale never sees the traffic. A **named** Cloudflare tunnel also works,
+  but its edge reads the plaintext; **quick** tunnels are not supported because they buffer SSE.
+  See [Connect, tunnels and pairing](Connect-and-Tunnels).
 - **Local sockets are origin-checked.** The terminal PTY and dictation WebSockets verify the
   upgrade's origin with the same predicate, because both trigger real work on this machine.
 
