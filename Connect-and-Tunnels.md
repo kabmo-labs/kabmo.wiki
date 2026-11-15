@@ -138,12 +138,53 @@ of them:**
 | Shell | Decoder | Why |
 |---|---|---|
 | iOS, macOS | `AVCaptureMetadataOutput` (`.qr`) | built into the platform, no dependency, same decoder the system Camera app uses |
-| Android | the shared page, `BarcodeDetector` | the framework has no QR decoder; the alternatives are a ~500 KB ZXing dependency or a hand-written Camera2 state machine, and the app ships zero runtime dependencies |
-| Windows | the shared page, `BarcodeDetector` | .NET has no QR decoder; WebView2 is already a dependency |
-| Linux | the shared page, `jsQR` inlined | WebKitGTK has no `BarcodeDetector`; the page's own fallback is `window.jsQR` |
+| Android, Windows, Linux | the shared page: `BarcodeDetector` where the OS has one, `jsQR` otherwise | the frameworks have no QR decoder; the alternatives are a ~500 KB ZXing dependency or a hand-written Camera2 state machine, and the shells ship zero runtime dependencies |
 
-The shared page is `packages/android/app/src/main/assets/qr-scanner.html`; the
-Windows and Linux copies are byte-identical apart from Linux's inlined decoder.
+**ONE page, three hosts.** `packages/qr-scanner/page.html` is the source and
+`packages/qr-scanner/qr-scanner.html` is generated from it by
+`bun packages/qr-scanner/build.mjs`, which inlines jsQR (131 KB, minified) into
+the page's `<script id="jsqr">` block. Android copies the generated file into its
+assets at build time, Windows embeds it, Linux `include_str!`s it. The three
+hand-maintained copies this replaces had already drifted, and both drifts were
+invisible until a device was tried:
+
+- **`BarcodeDetector` is not everywhere.** It exists only where the OS has a
+  barcode provider: Android WebView 83+, and Chromium on macOS/ChromeOS. WebView2
+  on Windows has none — Chromium hides the interface on platforms with no
+  provider since M88 ([crbug 40725008](https://issues.chromium.org/issues/40725008))
+  — and WebKitGTK has none. The Windows copy had no jsQR, so its camera preview
+  ran and never read a frame, and every uploaded image answered "No QR code was
+  found in that image". jsQR is therefore inlined for every host, and
+  `BarcodeDetector` is only the fast path.
+- **The page and its host agree on names, and a mismatch is silent.** Android
+  publishes one object — `addJavascriptInterface(Bridge(), "KabmoQr")` — and the
+  page reports through `window.KabmoQr.result` / `.error`; Windows and Linux use
+  `chrome.webview.postMessage` and `webkit.messageHandlers.kabmoQr`. The page
+  reported only to `window.__kabmoQrResult`, which no host ever injected, so a
+  successful Android scan drew "Code read." and stopped there: the camera was
+  already stopped, the Activity never heard the code, and the screen sat on that
+  sentence until Back. `QrScannerPageTest` pins the page's bridge names to the
+  name the Activity injects, pins the generated artifact to the source page, and
+  `app/build.gradle.kts` declares both files as test inputs so an edit cannot be
+  served from Gradle's cache.
+
+**A reported error does not close the scanner.** The page draws the sentence and
+it is the only place that can; finishing the Activity on `error()` destroyed the
+reason before it could be read, and on Android it also raced the camera's own
+`NotFoundError` against an upload that was still decoding. macOS already worked
+this way (`finish(with:)` leaves the sheet open), and its status label now wraps
+instead of clipping the sentence at 420 points.
+
+**An image decode that hangs is abandoned.** `BarcodeDetector.detect()` is raced
+against a 4-second timeout and jsQR is tried next, so a detector that never
+settles cannot leave the page on "Reading the image…" forever.
+
+**A picker that cannot read the file says so.** iOS used to `return` silently when
+the provider could not produce a `UIImage`, when `cgImage` was nil (a
+`CIImage`-backed `UIImage`, which some HEIC and animated providers hand back), and
+when the load failed — three different failures that all looked like "nothing
+happened". Each now writes a sentence, and a nil `cgImage` falls back to
+`CIImage(image:)` instead of giving up.
 
 **The secure origin is load-bearing on every host.** `getUserMedia` needs one, and
 a document loaded from `file://`, `about:blank` or with no base URI has an opaque
