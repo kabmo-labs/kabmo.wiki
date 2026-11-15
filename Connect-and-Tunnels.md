@@ -73,10 +73,23 @@ A named tunnel needs an account and a domain, which is why it is the second rout
 one route where a third party reads the traffic: TLS terminates at Cloudflare's edge, so the
 console's password and every prompt cross their machines in plaintext. The card says so.
 
-The config is read with a line scan (`~/.cloudflared/config.yml`, or `CLOUDFLARED_CONFIG`): a
-top-level `tunnel:` and the first `hostname:` under `ingress:`. A malformed file degrades to "not
-configured" rather than throwing. `--url` overrides the config's ingress service so the tunnel
-points at *this* instance's port.
+The config path has three sources, highest first: the path saved on the Connect page
+(`app_settings.connect.cloudflareConfigPath`), `CLOUDFLARED_CONFIG`, then
+`~/.cloudflared/config.yml`. A saved path is written only after the server proves it names a
+runnable config (absolute, a file, a top-level `tunnel:` and an ingress `hostname:`), and the
+refusal is a sentence rather than a silent fallback.
+
+`--url` does **not** override the config's ingress service. cloudflared parses the config's rules
+first and only falls back to the CLI origin when `ingress` is empty
+(`ingress.ParseIngressFromConfigAndCLI`), and Kabmo refuses a config with no ingress hostname — so
+`--url` would be ignored in every config it accepts and the tunnel would dial whatever `service:`
+names, often another port. Instead the start path writes a runtime copy in a `mkdtemp` directory
+whose first hostname rule has `service: http://127.0.0.1:<port>`, passes `--config` to that copy,
+and deletes it on stop or process exit. The user's file is never modified; the other rules (the
+`http_status:404` catch-all, `originRequest`, `credentials-file`) are preserved verbatim. A config
+too malformed to rewrite is refused instead of started.
+
+A malformed file otherwise degrades to "not configured" rather than throwing.
 
 ## Pairing
 
@@ -310,6 +323,7 @@ socket address, which a caller cannot forge.
 | The page renders | Chromium at 1440×900 and 390×844: QR, countdown, routes, device table, revoke |
 | The QR is scannable | `qr.roundtrip.test.ts` decodes the server's own matrix with the same `jsQR` the page uses, including the widest payload |
 | Tailscale CLI parsing | stand-in binary answering the real JSON shapes |
-| cloudflared lifecycle | stand-in binary that stays alive; start, reuse, stop, spawn failure |
+| cloudflared lifecycle | stand-in binary that records its argv and the config it was handed: runtime copy names this port, `--config` points at the copy, the copy is gone after stop; start, reuse, stop, spawn failure |
+| cloudflared config path | `cloudflared-config.test.ts`: saved path wins over env, empty resets, relative/missing/hostname-less files are refused; `tunnels.test.ts`: the route refuses those same shapes and stops a running tunnel when the path changes |
 | Route order | `tier.test.ts`, `RouteChoiceTest.kt`, `RouteChoiceTests.swift` — the same cases in three languages |
 | Rate limit | `rate-limit.test.ts`: a LAN socket ignores the header, a loopback socket uses it |
