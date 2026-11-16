@@ -1767,6 +1767,17 @@ mode is still the agent's own selector.
   tool, which those agents do not have. File mentions still translate to
   `@path`, which remains agent-dependent — ACP's `resource_link` is the standard
   form and is not sent yet.
+- **The `@harness:<id>:` model tail completes from that harness's catalogue.**
+  Before this, the popup said `No matching files or agents` for the model the
+  hint told the user to type. `detectComposerTrigger` now returns a `model`
+  phase whose `replaceFrom` sits AFTER the second colon, so a row inserts only
+  the `--model` value (`provider/id` for omp, the bare ACP value) and the typed
+  mention survives. The rows are `harnessModels` — the same list the model
+  dropdown's tab shows, live session before probe — and the id is resolved
+  through `harnessIdForName`, one table shared with `parseHarnessMentions`, so
+  `@harness:omp:` scopes to `omp-rpc`. Measured in the browser: omp listed 319
+  registry models, claude its 5 selectors, and Enter left
+  `@harness:claude:claude/opus ` in the draft with the popup closed.
 - **Tool output and renderer key.** ACP nests text as
   `{type:"content", content:{type:"text"}}`; `acpToolOutput` flattens it onto
   `tool_execution_start`/`update`/`end`, and the shared fold prefers that
