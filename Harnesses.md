@@ -1704,11 +1704,16 @@ own per-harness switch:
   `sessionsWithoutTranscript` (`lib/harness/session-transcript.server.ts`) reads
   the store Kabmo can name — opencode's SQLite (`message`/`session_message`),
   dsh's `session.v4.jsonl.zstd`, claude's project `.jsonl`, codex's rollout —
-  and answers "provably empty" only for those. A harness with no readable store
-  yields no verdict and its rows are kept: hiding a real chat is worse than
-  listing an empty one. The same rule filters omp's own scan (`messageCount > 0`
-  — 208 of 1793 files on this machine carried a header and no message), and the
-  import result reports the skipped count as `empty`.
+  and answers "provably empty" only for those. **A non-empty file is not a
+  transcript**: dsh writes a header plus its setup events (`permission/preset`,
+  `sandbox/mode`, `approval/policy`) before the first prompt, so the dsh check
+  decompresses the zstd JSONL and looks for a `turn/start` or a message event —
+  measured, every dsh session on this machine held those four lines and nothing
+  else. A harness with no readable store yields no verdict and its rows are
+  kept: hiding a real chat is worse than listing an empty one. The same rule
+  filters omp's own scan (`messageCount > 0` — 208 of 1793 files on this machine
+  carried a header and no message), and the import result reports the skipped
+  count as `empty`.
 - The pass never DELETES rows: a terminal session removed in the agent's store
   stays in Kabmo until the user archives or deletes it (Delete on an imported
   row forgets Kabmo's copy only).
