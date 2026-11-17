@@ -1474,7 +1474,7 @@ change knows whether it is filling a hole or re-deciding a choice:
 | Initialization | Major version checked; client advertises `fs` + `session.notices`, nothing it cannot answer. |
 | Authentication | `authMethods` are read into the probe (the blocked card names them), but there is no login control yet; `authenticate` / `logout` are not called. |
 | Session Setup | `new`, `load` and `resume` are capability-gated. `session/close` exists but is not called (Kabmo kills the process); `additionalDirectories`, `systemPrompt` and MCP servers are never sent. |
-| Session List | `session/list` exists in `verbs.ts`; no screen imports agent history and `nextCursor` is dropped, so pagination is unused. |
+| Session List | `listAllSessions` follows `nextCursor`; Settings → Harnesses → Import sessions copies the agent's own history into `harness_sessions`, and the Auto import switch runs the same pass at boot and every 15 minutes. The request carries NO `cwd` (codex's cwd-filtered list exits the adapter 3/3 before answering, on 2.5.0 and 2.7.0), so rows are filed locally by their own `cwd`. |
 | Session Delete | `session/delete` runs on chat deletion when the live agent advertised it; a failure is logged, never substituted for success. |
 | Prompt Turn | Chunks, usage and notices; stop reasons forwarded. Compaction updates are not advertised, so a spec-compliant agent falls back to a normal message. |
 | Content | Prompts carry text and, when the agent advertised `image`, images. Tool output and chunks expose embedded-resource text and name resource links. Audio is never sent. |
@@ -1610,6 +1610,116 @@ Pinned by `settings/groups.test.tsx`: every category's group is drawn, the
 headings equal the declared order (one per non-empty group), and every declared
 category label is reachable — a count, because the bug this prevents dropped a
 whole group and a spot check on one category would have passed.
+
+---
+
+## Importing an agent's own sessions
+
+A chat that was born in a terminal has no `harness_sessions` row and no omp
+JSONL, so it cannot appear in the sidebar. **Import sessions** (Settings →
+Harnesses → one agent) asks the agent itself through `session/list`, writes one
+row per reported session, and emits `sidebar-structure`.
+
+Measured rules:
+
+- **No `cwd` on `session/list`.** codex tears its app-server down before
+  answering a cwd-filtered list (exit 0, 3/3 on 2.5.0; 2.7.0 fails without a cwd
+  too). The rows carry `cwd`; Kabmo resolves each to a workspace folder and
+  reports the rest as "outside your workspaces".
+- **Both ids are the dedupe key.** A resumed chat whose load forked keeps
+  Kabmo's id in `session_id` and the agent's in `agent_session_id`; checking
+  only `session_id` imported a second row for one conversation (measured).
+- **The row is marked `origin = 'imported'`.** That marker decides restore
+  eligibility and Delete: an imported chat's transcript belongs to the agent,
+  so Delete removes Kabmo's rows and never calls the agent's own delete.
+- **The agent may shut down while listing.** A first `session/list` has answered
+  `ACP agent exited (code 0)` before any frame; the import retries once with a
+  fresh process and never retries a real refusal (auth, launch).
+- **`codex exec` sessions are invisible.** The adapter's `sourceKinds` excludes
+  `exec`; TUI (`cli`) and adapter-created (`vscode`) sessions are listed.
+
+### Automatic import: ON by default, switched OFF per harness
+
+A spawn per installed harness on sidebar load is not a read — the same reason
+probing never runs there. The automatic pass therefore has its own clock and its
+own per-harness switch:
+
+- **ON by default.** The switch turns it OFF for one harness; the stored value
+  is the EXCLUSION list (`app_settings.harness_auto_import_disabled`), so a
+  harness added later arrives ON with no migration. A build from the first cut
+  stored the ENABLED ids under `harness_auto_import`; that row is migrated once.
+- **Switching it back ON imports once immediately.** A switch whose effect
+  appears a quarter-hour later reads as broken; the counts land beside it.
+- **Boot, every 15 minutes, and when the sidebar is opened.** The boot tick
+  runs immediately AFTER the probe pass finishes: its cache is what says which
+  agents answer `list`, and sequencing avoids two agents per harness competing.
+  The sidebar route triggers a pass at most once every 30 s, so a terminal chat
+  followed by a reload appears without waiting for the clock. One clock per
+  PROCESS (`globalThis`), `unref`'d, with an in-flight guard so a slow pass
+  cannot overlap the next.
+- **A target must be**: not switched off, roster on, launchable, and its cached
+  probe must advertise `list`. A spawn that can only fail is not a discovery.
+  `omp-acp` is skipped — it writes omp's JSONL, which the scan already lists.
+- **Sequential**, and one failed agent does not stop the others. The log names
+  the harness and the agent's own error.
+- The pass never DELETES rows: a terminal session removed in the agent's store
+  stays in Kabmo until the user archives or deletes it (Delete on an imported
+  row forgets Kabmo's copy only).
+
+Pinned by `auto-import.server.test.ts` (switch round-trip, built-in/`omp-acp`
+refusals, one failure does not stop the pass) and the card's DOM test (the
+switch renders the server's state and names its harness; the manual button
+reports the counts).
+
+### Opening one: replay, then persist
+
+The sidebar row is not a transcript. A v2 agent replays retained history only
+when `session/resume` carries `replayFrom: { type: 'start' }`; without it the
+open tab is empty. Measured on codex 0.169.0 through `codex-acp@2.5.0`: 8 frames
+(user message + chunk, assistant message + chunk, title, usage, idle) in 3.7 s,
+no duplicate thread.
+
+Two gates dropped those frames and both were correct for a live turn:
+
+- the turn gate (`acceptingFrames`) has no open turn during a resume;
+- the mapper treats `user_message` as a receipt for a bubble the composer
+  already drew, so every replayed question vanished.
+
+`AcpReplay` opens a bounded window (closed by `state_update: idle`, or 1.5 s),
+buffers the frames, and `AcpFrameMapper.setReplaying(true)` materializes user
+turns. `transcriptFromReplay` reduces the last snapshot per message id into
+`ChatMessageData`, and the restore command persists it to `chat_sessions` **once**.
+Every later open is an ordinary read: no agent, no auth, no second replay.
+
+A blocked probe no longer refuses a restore: `codex` answered "Authentication
+required" before login, and that stale record locked a chat that could already
+resume. The gate now ignores `capabilities.blocked`.
+
+### A session still open in Codex is READ from its rollout
+
+`session/resume` on a Codex thread that another client owns (the TUI, the app,
+an IDE) answers `thread_active_writer` and starts nothing. That is the normal
+case right after using the terminal, and it left the imported chat empty.
+
+`codex/transcript.server.ts` reads the rollout file (`CODEX_HOME` or
+`~/.codex/sessions/**/rollout-*.jsonl`) for DISPLAY only: the sidebar row still
+comes from `session/list`. It drops Codex's own `developer` turns and the
+`<environment_context>` user turn, pairs `function_call` with its output, and
+returns the same `ChatMessageData` rows the timeline reads. The loader uses it
+only when the imported chat has no local transcript, and then it does **not**
+ask for a restore — so the conversation is visible while the TUI still holds the
+lock. Continuing still needs that client closed; the agent's own message says
+so.
+
+### v2 `mcpServers` are not v1's
+
+A v2 peer validates the list strictly: every entry is tagged (`type: 'stdio'`)
+and a stdio `command` must be ABSOLUTE. Kabmo sent the v1 shape, and both codex
+and claude answered `Invalid params` — no session at all, on every spawn/resume
+with an MCP server configured. `toAcpV2McpServers` converts after `initialize`
+(the first point the negotiated major is known), resolves a bare binary on the
+toolchain PATH, and skips an unresolvable server with a log line rather than
+failing the chat.
 
 ---
 
@@ -1840,8 +1950,6 @@ mode is still the agent's own selector.
 
 ## What is not built yet
 
-- `session/list` import: discovering chats an agent already holds from its own
-  store. The table that makes the sidebar possible is in place.
 - `harness_events` persistence — needed by `dsh`, which has no `loadSession`.
 - The discover dialog with a count preview.
 - Hosting an agent's terminal auth flow in Kabmo's own PTY.
