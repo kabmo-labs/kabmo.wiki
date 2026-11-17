@@ -366,6 +366,13 @@ report.
 - **A refusal is the answer.** `502 agent_session_not_removed` with the agent's
   own words; the row stays, because purging it would only bring it back and the
   user would believe the chat was gone.
+- **The purge writes a tombstone.** `purgeSessionData` inserts the id into
+  `deleted_sessions` (`lib/sessions/deleted-sessions.server.ts`), and both the
+  import and the sidebar skip it. The agent's store is the source an import
+  copies from, so removing Kabmo's rows alone is not a deletion: measured, a
+  deleted imported row returned on the next pass. The tombstone is durable —
+  it outlives the process, a reload and a second instance — and it is written
+  with the purge rather than by the route, so a future caller cannot skip it.
 
 Pinned by `lib/harness/session-delete.server.test.ts` (the id on the wire is the
 AGENT's, an agent without the verb refuses, the `dsh` directory goes without a
@@ -1717,8 +1724,9 @@ own per-harness switch:
   machine carried a header and no message), and the import result reports the
   skipped count as `empty`.
 - The pass never DELETES rows: a terminal session removed in the agent's store
-  stays in Kabmo until the user archives or deletes it (Delete on an imported
-  row forgets Kabmo's copy only).
+  stays in Kabmo until the user archives or deletes it. A DELETE writes a
+  tombstone (`deleted_sessions`), and the pass skips every id in it — so a chat
+  the user deleted does not return even when the agent still lists it.
 
 Pinned by `auto-import.server.test.ts` (switch round-trip, built-in/`omp-acp`
 refusals, one failure does not stop the pass), `session-transcript.server.test.ts`
