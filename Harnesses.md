@@ -1697,14 +1697,27 @@ own per-harness switch:
   `omp-acp` is skipped — it writes omp's JSONL, which the scan already lists.
 - **Sequential**, and one failed agent does not stop the others. The log names
   the harness and the agent's own error.
+- **A session with no transcript is not imported, and not listed.** An agent
+  reports every session it CREATED, not the ones that were used: measured on
+  this machine, 114 of opencode's 131 sessions held zero messages, and the
+  sidebar drew them as `New session - <timestamp>` rows that open an empty chat.
+  `sessionsWithoutTranscript` (`lib/harness/session-transcript.server.ts`) reads
+  the store Kabmo can name — opencode's SQLite (`message`/`session_message`),
+  dsh's `session.v4.jsonl.zstd`, claude's project `.jsonl`, codex's rollout —
+  and answers "provably empty" only for those. A harness with no readable store
+  yields no verdict and its rows are kept: hiding a real chat is worse than
+  listing an empty one. The same rule filters omp's own scan (`messageCount > 0`
+  — 208 of 1793 files on this machine carried a header and no message), and the
+  import result reports the skipped count as `empty`.
 - The pass never DELETES rows: a terminal session removed in the agent's store
   stays in Kabmo until the user archives or deletes it (Delete on an imported
   row forgets Kabmo's copy only).
 
 Pinned by `auto-import.server.test.ts` (switch round-trip, built-in/`omp-acp`
-refusals, one failure does not stop the pass) and the card's DOM test (the
-switch renders the server's state and names its harness; the manual button
-reports the counts).
+refusals, one failure does not stop the pass), `session-transcript.server.test.ts`
+(each store's empty/present verdict, and the no-verdict case), and the card's DOM
+test (the switch renders the server's state and names its harness; the manual
+button reports the counts).
 
 ### Opening one: replay, then persist
 
