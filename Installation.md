@@ -156,6 +156,11 @@ Open Logs, Start at Login / Disable Start at Login, Quit Kabmo.
   `osascript -l JavaScript`), `System.Windows.Forms.NotifyIcon` on Windows, and `yad`/`zenity`
   `--notification` on Linux. Only Linux can lack a client — the icon is then skipped with the
   package to install in the log, and the server keeps running.
+- **The icon has two styles, chosen in Settings → Appearance → Layout → Tray icon.** `Full colour`
+  is the shipped app icon (the default); `Monochrome` is the K mark alone, drawn as a macOS template
+  image so it follows the menu bar's own ink, and as a black or white glyph for the active theme on
+  Windows and Linux. A running tray is restarted when the choice (or the theme that picks the
+  glyph's ink) changes, so the icon updates without a server restart.
 - `--startup` without `--tray` is a supported shape: the login-started server comes up without an
   icon.
 
