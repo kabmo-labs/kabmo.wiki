@@ -279,6 +279,23 @@ from receiving the device's token.
 the next request fails at the gate. Verified end to end: a token that answered `200` answers `401`
 immediately after the revoke, in both the bearer and the cookie form.
 
+### Last connect
+
+The device table's **Last connect** column is `paired_devices.last_seen_at`, and the auth gate is
+what writes it: every request that verifies a device token calls `markDeviceConnected`. The write is
+throttled in memory to one `UPDATE` per device per minute, because the gate runs on every page,
+frame and WebSocket upgrade — without the throttle the column would cost a database write per frame.
+The gate awaits that single write, so the row is current by the time the request returns.
+
+This is a report of **use**, not of pairing. No shell reports anything after redeeming a code, so a
+timestamp written only by the claim route would show the pairing date on a phone that is open right
+now. A route report (`POST /api/connect/devices`) writes the same timestamp and seeds the throttle,
+so the gate does not follow it with a duplicate write inside the minute.
+
+The cell shows relative and exact time (`3 h ago · 18 Nov 2026, 14:32`); a device that never came
+back reads "Never connected". Verified: a freshly paired device showed null, and one authenticated
+request populated the row before the response was returned.
+
 ## The shells
 
 The browser path pairs a **browser tab**. Every shell has its own cookie jar — Android's
