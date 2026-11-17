@@ -338,6 +338,40 @@ live" for every non-omp chat and the delete removed rows under a running agent.
 Pinned by `routes/sessions/delete-acp.test.ts` (record-only delete, goal/usage
 rows, the archived case, `omp-acp` not re-listed, busy refusal, idle teardown).
 
+### Delete removes the AGENT's copy too
+
+Purging Kabmo's rows is not a deletion for a chat that ran on another agent: the
+conversation lives in that agent's store, and the next import (`session/list`)
+copies it straight back. Measured on this machine: `bun run dev` auto-imported
+615 sessions from `opencode` and `dsh`; deleting one removed the row and the
+next pass restored it. `dsh`'s 337 imported rows had no title, so the sidebar
+drew them as `New Session - <timestamp>` — the "hundreds of New Session rows"
+report.
+
+`removeSession` now asks the agent before any Kabmo row goes
+(`lib/harness/session-delete.server.ts`):
+
+- **Live child first.** `deleteAgentSession()` returns `false` when the agent
+  advertises no `session/delete`, and THROWS on a real failure (it used to log
+  and swallow, which is how a failed delete still answered `200`).
+- **No live child** (an imported row, a closed tab, an exited child): one fresh
+  child per harness, reused for the whole batch — 300 rows on one harness must
+  boot that agent once, not 300 times.
+- **`dsh` has no verb to call.** 0.2.2-rc.1 advertises `sessionCapabilities.list`
+  only, so its `<DSH_HOME|~/.dsh>/sessions/<project>/<id>/` directory is removed
+  directly, without spawning it. The project level is scanned rather than
+  re-encoding a cwd the row may no longer have.
+- **`omp-rpc`/`omp-acp` keep no second copy**: the JSONL the purge removes IS
+  the agent's store.
+- **A refusal is the answer.** `502 agent_session_not_removed` with the agent's
+  own words; the row stays, because purging it would only bring it back and the
+  user would believe the chat was gone.
+
+Pinned by `lib/harness/session-delete.server.test.ts` (the id on the wire is the
+AGENT's, an agent without the verb refuses, the `dsh` directory goes without a
+spawn, omp needs no second store) and the `dsh`/refusal cases in
+`routes/sessions/delete-acp.test.ts`.
+
 ### An idle ACP child is reclaimed, on the omp clock
 
 The omp wrapper has always ended its child after a quiet window
@@ -1475,7 +1509,7 @@ change knows whether it is filling a hole or re-deciding a choice:
 | Authentication | `authMethods` are read into the probe (the blocked card names them), but there is no login control yet; `authenticate` / `logout` are not called. |
 | Session Setup | `new`, `load` and `resume` are capability-gated. `session/close` exists but is not called (Kabmo kills the process); `additionalDirectories`, `systemPrompt` and MCP servers are never sent. |
 | Session List | `listAllSessions` follows `nextCursor`; Settings → Harnesses → Import sessions copies the agent's own history into `harness_sessions`, and the Auto import switch runs the same pass at boot and every 15 minutes. The request carries NO `cwd` (codex's cwd-filtered list exits the adapter 3/3 before answering, on 2.5.0 and 2.7.0), so rows are filed locally by their own `cwd`. |
-| Session Delete | `session/delete` runs on chat deletion when the live agent advertised it; a failure is logged, never substituted for success. |
+| Session Delete | `session/delete` runs for every recorded harness — on the live child when there is one, else on one fresh child reused for the whole batch. `dsh` advertises no delete (0.2.2-rc.1: `list` only), so its own `<DSH_HOME>/sessions/<project>/<id>/` directory is removed. A failure refuses the delete (`502 agent_session_not_removed`) instead of leaving a row that returns on the next import. |
 | Prompt Turn | Chunks, usage and notices; stop reasons forwarded. Compaction updates are not advertised, so a spec-compliant agent falls back to a normal message. |
 | Content | Prompts carry text and, when the agent advertised `image`, images. Tool output and chunks expose embedded-resource text and name resource links. Audio is never sent. |
 | Tool Calls | `tool_call_update` merges as a PATCH; `diff` blocks become the Edit panel; permission requests park and are answered (or `cancelled` on Stop). Embedded terminal content is not rendered because terminals are not advertised. |
@@ -1630,8 +1664,9 @@ Measured rules:
   Kabmo's id in `session_id` and the agent's in `agent_session_id`; checking
   only `session_id` imported a second row for one conversation (measured).
 - **The row is marked `origin = 'imported'`.** That marker decides restore
-  eligibility and Delete: an imported chat's transcript belongs to the agent,
-  so Delete removes Kabmo's rows and never calls the agent's own delete.
+  eligibility. It no longer exempts Delete: an imported chat is removed from the
+  agent's own history too (see "Delete removes the AGENT's copy too"), because
+  forgetting only Kabmo's row made the next import restore it.
 - **The agent may shut down while listing.** A first `session/list` has answered
   `ACP agent exited (code 0)` before any frame; the import retries once with a
   fresh process and never retries a real refusal (auth, launch).
