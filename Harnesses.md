@@ -1758,6 +1758,37 @@ A blocked probe no longer refuses a restore: `codex` answered "Authentication
 required" before login, and that stale record locked a chat that could already
 resume. The gate now ignores `capabilities.blocked`.
 
+### A child spawned SERVER-SIDE writes its own transcript
+
+The restore path assumed every chat Kabmo spawned had a client-written
+transcript. An orchestration worker (or a CLI child) has no tab, so nothing
+wrote `chat_sessions`: measured on a real antigravity worker, the row was
+`messages='[]'`, `harness_sessions.origin=''`, `session_relations.parent_session_id`
+named the coordinator, and `session_answers` held the final report — the
+conversation existed only in the agent's store, and the open tab was empty.
+
+Two halves fix it:
+
+- **`AcpTranscriptRecorder`** (`lib/harness/acp/session-transcript.server.ts`)
+  is attached in `startAcpSession` and folds the frames the driver already
+  receives (`user_turn`, `message_*`, `tool_execution_*`) into
+  `acp_transcripts`. It hydrates from the newer of `acp_transcripts` and
+  `chat_sessions` on a resume, merges by message id (a user turn by its text,
+  because the composer's optimistic id is local to the tab), and writes
+  `chat_sessions` only when its copy is AHEAD — so an open tab's richer row
+  (attachment chips, notices) is never replaced. A restore session is skipped:
+  it persists its own replay.
+- **The loader** reads `acp_transcripts` when `chat_sessions` has no assistant
+  row, and the restore gate is now the LOCAL TRANSCRIPT, not `origin`: a
+  spawned child with no answer is eligible for the same `session/load` replay
+  an imported chat uses. A user-only row is a prompt whose tab closed, not a
+  transcript.
+
+Pinned by `session-transcript.server.test.ts` (prompt/answer, tool pairing,
+resume hydration, notice preservation), the loader's child cases in
+`routes/chat/session.test.ts`, and `restoreEligible` in
+`routes/agent/harness-command.test.ts`.
+
 ### A session still open in Codex is READ from its rollout
 
 `session/resume` on a Codex thread that another client owns (the TUI, the app,
