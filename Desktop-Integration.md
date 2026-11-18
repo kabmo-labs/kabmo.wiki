@@ -21,6 +21,10 @@
 
 - State lives in `<data>/tray/`: `<port>.config.json` (what the host reads) and `host/` (the extracted scripts). `MOCK` is irrelevant here — a tray watches a server, not a dataset.
 
+### Starting a Local Server From the Shell
+
+- **The child gets the SAME PATH the lookup used, because the CLI is a `#!/usr/bin/env bun` script (and a Windows shim on Windows).** `which("kabmo")` probes `~/.bun/bin` explicitly (a Finder/Start-menu/`.desktop` launch inherits a minimal PATH), but the spawn inherited the app's minimal PATH, so the kernel's `/usr/bin/env bun` answered `env: bun: No such file or directory` in `desktop-<port>.log` — measured on macOS: three clicks, three identical lines, and the panel reported "The local server exited during startup". Each shell now widens the child's PATH with the one list its lookup also reads: `spawnEnvironment()`/`searchDirectories()` (`System.swift`), `child_path()`/`search_directories()` (`system.rs`), `LaunchPlan.ChildPath()`/`SearchDirectories()` (`LaunchPlan.cs`). Verified on macOS by spawning `/bin/sh -c 'printf %s "$PATH"'` under `env -i PATH=/usr/bin:/bin` and reading `~/.bun/bin` back from the child; the Windows and Linux rules suites assert the same widening.
+
 ### The macOS Menu Bar
 
 - **The menu bar is a LIBRARY TABLE, and that is the fix for the Edit menu shipping missing.** `packages/macos/Sources/KabmoDesktop/MenuBar.swift` builds App/File/Edit/View/Window/Help; `App.swift` only installs it (`NSApp.mainMenu`, `servicesMenu`, `helpMenu`, `windowsMenu`). `Tests/MenuBarTests.swift` asserts the same table the app installs, so a row that disappears fails a test instead of shipping. The Edit menu's rows stay in `EditMenu.swift` because a `WKWebView` receives no ⌘C/⌘V/⌘X/⌘Z/⌘A without a menu item declaring the chord.
