@@ -26,6 +26,7 @@ This page is the map of how the shipped code is arranged, and why.
 | `grok` | ACP over stdio (`grok agent stdio`) | xAI's Grok Build CLI. It ships its own ACP server (`grok agent stdio`), driven **without** `--always-approve` so tool approvals still arrive as `session/request_permission` and Kabmo's access tiers decide. Measured on 1.0.77: `loadSession: true`, `sessionCapabilities` list/resume/close, `mcpCapabilities` stdio+http+sse, `authMethods: grok.com` (a signed-out handshake answers `session/new` with "Authentication required"). Sessions return standard `configOptions` plus a `models` block (`currentModelId` + `availableModels`). `grok login` is needed once for xAI's own models, while a BYOK `[model.<name>]` table in `~/.grok/config.toml` (`base_url` + `api_key`) runs **without** a login — measured end to end: `currentModelId: "kenari"`, prompt returned `end_turn` on `deepseek-v4-1-flash` (11 787 in / 3 out) with text `hello`. By contrast, `GROK_MODELS_BASE_URL` + `XAI_API_KEY` alone still answered "Not signed in" |
 | `jcode` | ACP over stdio (`jcode acp`) | The Rust agent from jcode.sh ships its own ACP adapter (`src/cli/acp.rs`), backed by the Jcode daemon; `session/load` and `session/resume` are implemented, `session/fork` is not. Configure a provider once in `~/.jcode/config.toml` (`jcode provider add …`; API keys go to `~/Library/Application Support/jcode/` on macOS, `~/.config/jcode/` on Linux) |
 | `hermes` | ACP over stdio (`hermes acp`) | Nous Research's Hermes Agent ships the adapter in-tree (`acp_adapter/`), but the **stock install does not include it**: the `acp` extra must be synced once (`cd ~/.hermes/hermes-agent && python -c "import pm; pm.sync_venv(['acp'], explicit=True)"`), which is what enables `hermes acp` and `hermes-acp`. The adapter logs to stderr and reserves stdout for JSON-RPC. Its `initialize` advertises `loadSession: true`, image prompts, and `sessionCapabilities` list/resume/**fork**; `fork_session(cwd, session_id)` takes no anchor, so the fork is whole-chat. Providers live in `~/.hermes/config.yaml` (`providers.<name>` → `api`, `api_key` or `key_env`, `transport`, `models`), written by `hermes model` and its dashboard — Kabmo reads that table, never writes it |
+| `omo` | ACP over stdio (`pi-acp`) | Oh My OpenAgent's standalone `omo` command. The CLI ships **no ACP server** (measured against 5.1.x: no `acp` subcommand), so the launch line is the `pi-acp` adapter with `PI_ACP_PI_COMMAND=omo`; OmO Native is a senpi (pi fork) engine, so the adapter's `--mode rpc` surface applies. Measured through Kabmo's own client on 5.1.9: `initialize` + `session/new` answered, **69 models · 3 thought levels**, `list`/`delete` advertised. Providers live in `~/.omo/agent/models.json` (same `providers.<id>` shape as pi); run `omo setup` (or `/login`) once before a turn succeeds |
 | every other | ACP over stdio | measured: all of them ship it, so one adapter covers them all |
 
 **`gemini` is gone; `antigravity` holds its slot.** Google deprecated Gemini CLI
@@ -62,6 +63,7 @@ else forks the whole session, so Kabmo refuses an anchored request there
 | `jcode` | **no** — ACP server implements `load`/`resume` only | — | not inspected | none |
 | `grok` | no (measured 1.0.77: `sessionCapabilities` = list/resume/close, no fork; the CLI has an `x.ai/session/fork` extension) | — | `~/.grok/` session store | none |
 | `hermes` | yes — advertises `SessionForkCapabilities()`, and `fork_session(cwd, session_id)` takes no message id | — | its own session DB (`SessionDB` under `~/.hermes/`) | whole over ACP |
+| `omo` | no (pi-acp advertises `list`/`delete` only) | — | `~/.omo/agent/sessions` | none |
 
 File surgery on claude/codex is possible in principle — both stores are JSONL —
 but the adapters' own fork reads the same store and handles sidechains/turns, so
@@ -71,7 +73,7 @@ file surgery (turn-index truncation), but its ACP surface does not expose it.
 **The button follows the same fact.** `forkCapability(harness)`
 (`shared/lib/harness/fork.ts`) is the one model: `message` (omp, claude, codex),
 `tip` (opencode, minimax, zcode) or `none` (qwen, dsh, antigravity, pi,
-command-code, jcode, grok). `canForkAt(harness, role)` gates the row's Fork control — omp on
+command-code, jcode, grok, omo). `canForkAt(harness, role)` gates the row's Fork control — omp on
 a user turn and on the run footer, claude/codex on the run footer only, and
 `tip`/`none` on neither. The whole-chat fork is the session menu's **Fork chat**
 (`canForkChat`, probe-authoritative: an agent that does not advertise
