@@ -2049,3 +2049,38 @@ mode is still the agent's own selector.
 - `harness_events` persistence — needed by `dsh`, which has no `loadSession`.
 - The discover dialog with a count preview.
 - Hosting an agent's terminal auth flow in Kabmo's own PTY.
+
+## The session ownership lease's primitive is per-platform (omp 19.0.1)
+
+omp holds a per-session lease on `~/.omp/run/session-owners/<id>.lock` for the
+life of the process that opened the session; a second process that resumes a
+held session forks itself (`reason: "open-elsewhere"`), which is the duplicate
+sidebar row a user sees. Kabmo asks "is it held" itself
+(`src/server/lib/omp/session/lease-probe.server.ts`) so it can refuse before
+spawning and relay to the owning instance instead.
+
+**Linux keeps `flock(2)` and record locks in separate spaces, so the primitive
+has to match the one omp takes.** omp 19.0.1 moved Linux from an abstract socket
+to an open-file-description lock (`F_OFD_SETLK` on the `.lock` file). A
+`flock`-based probe — what this module was until that pin — acquires a lease
+another omp is holding and answers "free", so the guard silently stopped
+working on the platform where it now had a file to look at. Measured in a Linux
+container (bun 1.4.4, 2026-11-20) with a second process holding the write lock:
+
+```
+flock says held? false
+ofd getlk l_type: 1 => held? true      # F_WRLCK
+free: flock held? false  ofd l_type: 2 # F_UNLCK
+```
+
+The module is `lease-probe.server.ts` (it is no longer `flock`-only): `flock`
+with `LOCK_EX|LOCK_NB` on macOS, `F_OFD_GETLK` on Linux — a query, so the probe
+never takes the lock it asks about. `holdLeaseForTest` takes the same primitive
+per platform, so the detached-holder test in `ownership.server.test.ts` holds a
+lease omp would recognise, and `lease-probe.server.test.ts` pins the Linux half
+against a lock it takes with `fcntl` directly (a regression to `flock` fails it
+rather than passing tautologically — verified by reverting the branch).
+
+A 32-bit Linux `struct flock` is a different layout (16 bytes, not 32) and is
+refused as `null` ("cannot answer") instead of guessed at; a `null` is not
+"free", and `ownership.server.ts` falls back to the instance registry.
