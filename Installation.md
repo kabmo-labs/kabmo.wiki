@@ -156,7 +156,7 @@ Open Logs, Start at Login / Disable Start at Login, Quit Kabmo.
   `osascript -l JavaScript`), `System.Windows.Forms.NotifyIcon` on Windows, and `yad`/`zenity`
   `--notification` on Linux. Only Linux can lack a client — the icon is then skipped with the
   package to install in the log, and the server keeps running.
-- **The icon has two styles, chosen in Settings → Appearance → Layout → Tray icon.** `Full colour`
+- **The icon has two styles, chosen in Settings → Appearance → Shell → Tray icon.** `Full colour`
   is the shipped app icon, orange arm and all (the default); `Monochrome` is a greyscale conversion:
   the green plate and the cream strokes swap luminance with the theme, and the orange arm becomes
   the middle grey. The greys are drawn as-is on every platform, including macOS. A running tray is
