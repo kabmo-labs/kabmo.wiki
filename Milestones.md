@@ -25,13 +25,18 @@ measurement gets relitigated in the next session.
 | 10 | [Packaging and shells](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M10-packaging-and-shells.md) | five native shells released as artifacts; the bundled-server sidecar is not built | partial |
 | 11 | [Worktree sessions](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M11-worktree-sessions.md) | a chat born in its own git worktree, chosen before the first send | done |
 | 12 | [CodeMirror 6 editor](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M12-editor-codemirror6.md) | the hand-built code surface replaced end to end, diff view included | partial |
-| 13 | [Shell transport and QR pairing](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M13-shell-transport-and-qr.md) | the measured case for TLS trust and pairing between a shell and a server | planned |
+| 13 | [Shell transport and QR pairing](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M13-shell-transport-and-qr.md) | the measured case for TLS trust and pairing between a shell and a server | partial |
 | 14 | [Editor panel gaps](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M14-editor-panel-gaps.md) | external-change guard, indentation, tab management, Save As, split editor | done |
 | 15 | [Composer styles](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M15-composer-styles.md) | five selectable composer styles, each with a desktop and a phone form | done |
 | 16 | [Multi-harness research](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M16-harnesses-research.md) | the measured ACP/RPC capability matrix for nine agent harnesses | done |
 | 17 | [Multi-harness design](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M17-harnesses-design.md) | one transport per harness: per-harness tabs, the sidebar mark, per-harness settings | done |
 | 18 | [Centre terminal](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M18-centre-terminal.md) | xterm versus Ghostty, measured, for a terminal beside the timeline | planned |
+| 19 | [Threads, forks and orchestration](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M19-threads-forks-orchestration.md) | a reference implementation measured, then the session tree, spawn, fork, child outcomes and the sidebar separation | done |
+| 20 | [Cross-harness orchestration](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M20-cross-harness-orchestration.md) | five references compared, then the shipped `@harness` mention grammar: default-model delegation, prompt contract, worker preamble | partial |
 | 21 | [Terminal emulator migration](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M21-terminal-ghostty-web-migration.md) | the right-panel terminal moved from xterm.js to ghostty-web, with the theme, cell-box, fit and grid workarounds it needed | partial |
+| 22 | [Session MCP server](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M22-session-mcp.md) | the typed control plane over the session tree: the tree-scoped agent token shipped, with the four tools and the stdio injection path specified | partial |
+| 23 | [Change journal](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M23-change-journal.md) | a Kabmo-owned JSONL journal for every mutation, including the `bash` writes omp never records: the writer, reader, classifier, git scan pass and tests | partial |
+| 24 | [GitHub Actions viewer](https://github.com/kabmo-labs/kabmo/blob/main/docs/milestones/M24-github-actions-viewer.md) | the Actions panel plugin — list, run drill with jobs and steps, job logs, cancel/re-run, header readout — over measured payloads and a free conditional poll | partial |
 
 ## Still owed
 
@@ -40,8 +45,13 @@ measurement gets relitigated in the next session.
 | 03 | P5: firefox, webkit and a macOS leg | the firefox build will not launch on this machine, and an unverified leg must not gate `main` |
 | 10 | P0–P3: a desktop shell that bundles and spawns its own server | the shells shipped as thin webview hosts first; the sidecar needs the packaged-server layout measured in that page |
 | 12 | Phase 4's device run: soft keyboard, IME composition, selection handles, both mobile WebViews | a viewport emulation has none of them |
-| 13 | all of it | research only: no shell trusts a certificate, no QR pairing |
+| 13 | the TLS half | the QR pairing shipped; no shell trusts a certificate, and the pinning tiers remain unbuilt |
 | 18 | all of it | research only: no centre-stage terminal view exists |
+| 20 | composer-side direct spawn, model autocomplete, roles, MCP injection, Run/fleet UI | the mention grammar and defaults shipped; the MCP half is specified in M22, the rest needs the Run work |
+| 21 | the phone/WebView run, the hidden-terminal memory number, and upstream theme/scrollback/reset fixes | the renderer swap, its workarounds and the paint benchmark shipped; the device run and the upstream fixes remain |
+| 22 | `kabmo mcp serve`, ACP injection, the adapter matrix | the tree-scoped token rule shipped; the MCP server and its injection are specified, not implemented |
+| 23 | the parity test on a real session, the blob prune, `apply_patch`/MCP write adapters | the writer, reader, classifier, scan pass and run separation shipped; the remaining items are listed in §10.4 |
+| 24 | the shared-core extraction (P0/D1) and the run-level log archive (P7) | the plugin, its 51 tests and the browser smoke shipped; the extraction and the archive did not |
 
 Turned down on the record, not left open: plugin-platform **P6** (a component registry, declined in
 M04 and re-declined in M05 once twelve slots had shipped without needing one) and the editor's
@@ -50,9 +60,9 @@ M04 and re-declined in M05 once twelve slots had shipped without needing one) an
 ## How the numbering works
 
 - `M<NN>-<slug>.md`, two digits, contiguous from `01`.
-- **`NN` is when the work started, not when it finished.** M13 and M18 are `planned` and carry low
-  numbers for that reason; renumbering on each ship would move every later file and make the number
-  mean nothing.
+- **`NN` is when the work started, not when it finished.** M18 and M24 are `planned` and carry
+  numbers before their turn for that reason; renumbering on each ship would move every later file and
+  make the number mean nothing.
 - **No version and no date in the filename.** `18.8` and `2026-10-13` drift the moment a pin moves or
   the page is revisited; both live in the header instead.
 - **One milestone, one page.** Two documents written together that decide different things stay two
