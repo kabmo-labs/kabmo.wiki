@@ -1457,16 +1457,46 @@ final `message_end` each became a separate bubble. One assistant turn rendered a
 N duplicate rows that grew in length, and the answer looked like it was not
 streaming because only the first frame ever filled the placeholder.
 
-The mapper now synthesizes one identity per turn (`acp-<uuid>`) the first time a
-snapshot is built, including a `tool_call` that precedes the first text chunk.
-`reset()` and `closeMessage()` clear it, so the next turn gets a fresh id. The
-same id reaches `message_end`, which is what makes the client replace the
-streamed row in place instead of appending the completed answer beside it.
+The mapper now synthesizes one identity per ROW (`acp-<uuid>`), minted the first
+time a snapshot is built. `reset()` and `closeMessage()` clear it, so the next
+row gets a fresh id. The same id reaches `message_end`, which is what makes the
+client replace the streamed row in place instead of appending the completed
+answer beside it.
 
-Pinned by `frames.test.ts` (id-less chunks share one id, `message_end` carries it,
-a tool-first turn shares it, `reset()` gives a new one). A short answer still
-arrives in a burst because `agy` finishes generating it first; that is the
-agent's cadence, not a transport defect.
+### A card and the prose after it are TWO rows
+
+The timeline draws a row's blocks in a FIXED order — thinking, then the answer
+text, then the tool cards (`MessageItem`) — because `parseMessageBlocks` collects
+them into separate fields. So one row holding both puts the card BELOW prose the
+agent wrote after it, and an agent that runs a command and then explains the
+result looks like it explained first.
+
+Measured on session `9ea5a178` (antigravity): frames arrived `tool_call
+run_command` (00:34:09.458) → `tool_execution_end` → `agent_thought_chunk` →
+`agent_message_chunk` "Ini gambarnya!…". The single row held
+`[toolCall, thinking, text]` and rendered as `"Ini gambarnya!Run Command… Done"`
+— the answer before the card. The same transcript split into a card row and a
+prose row renders `"Run Command… DoneIni gambarnya!"`, i.e. arrival order.
+
+`AcpFrameMapper` therefore closes the open row at the boundary: content arriving
+after a `toolCall` block (via `appendChunk`/`upsertMessage`) and a `tool_call`
+arriving after content (`ToolCallHost.beginToolBlock`) both emit `message_end`
+for the finished row first. Consecutive cards share one row; consecutive text
+chunks keep sharing one row. This is the same segmentation omp emits (one
+`message_update` per segment), so the ACP path and the omp path agree.
+
+Two consequences worth knowing:
+
+- **the turn is still ONE answer for the readers that ask about the turn.** Rows
+  are a display split, so `AcpFrameMapper.turnMessage()` accumulates every closed
+  row and `AcpTurns.finish()` hands THAT to `onTurnEnd` — `spawnsBackgroundWork`
+  and `toolIdsOf` must still see a `tool_call` that ended up in an earlier row,
+  and `lastAssistantText` must still see the final prose.
+- **existing stored transcripts are not re-split.** The rows were persisted
+  already merged; the fix applies to turns recorded after it.
+
+Pinned by `frames.test.ts` (card→prose, prose→card, consecutive cards, the
+turn-level aggregate and its reset).
 
 ### The client side of ACP: advertise only what Kabmo answers
 
