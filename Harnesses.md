@@ -1565,6 +1565,77 @@ change knows whether it is filling a hole or re-deciding a choice:
 | Errors | Codes survive as `AcpRequestError`; refusals to the agent use `-32601`, `-32602`, `-32002`, `-32603`. |
 | Schema | Only the fields Kabmo reads are typed (`protocol.ts`), deliberately, so an adapter's newest field is not a compile error. |
 
+### A tool call is named in the agent's own vocabulary
+
+The ACP `kind` picks the broad renderer (`execute` → `bash`), but every panel
+lookup on the client reads the tool **name** first (`toolPanelKind`). An adapter
+that names its tools after its own plugins therefore opened no panel at all:
+
+- **opencode 2.2.5** reports `shell`, `todowrite`, `webfetch`, `websearch`,
+  `subagent`, `patch` (read from its tool registry: `opencode.tool.shell` has
+  `name = "shell"`, and `V1Aliases` maps the old `bash` onto it). A `shell` call
+  rendered the generic Input/Output body while the Bash card — command, exit
+  status, output — was one alias away.
+- The canonical table is `AGENT_TOOL_ALIASES`
+  (`src/shared/lib/chat/tool/tool-aliases.ts`): the ACP adapter applies it on
+  ingress (`resolveToolIdentity`), and the renderers apply it to stored frames
+  recorded before the table existed. One fact, two sides.
+
+The same pass fixed the result shapes the generic mapper did not know (bb's
+`packages/provider-bridge-acp/src/dialect.ts` normalizes the first of these for
+the same reason):
+
+- **arguments arrive one update late.** opencode opens a call from
+  `session.tool.input.started` with `rawInput: {}` and sends
+  `{command, cwd, …}` on the next `tool_call_update`. ACP says every field but
+  `toolCallId` is a patch, so `AcpToolCalls.patch` now applies `rawInput`,
+  replaces the card's block and re-emits `message_update` before the result.
+  Without it the Bash card had no command and the Read card no path.
+- **command facts live outside `details`.** opencode reports
+  `{status, exit, truncated, timeout, signal}` under `rawOutput.metadata`;
+  codex-acp sends `rawOutput: {exit_code}`; pi-acp sends
+  `_meta.terminal_output.data` + `_meta.terminal_exit.exit_code` and NO result
+  text (it expects the client to own a terminal, which Kabmo does not
+  advertise). All three reach `details.exitCode` / the card's output.
+- **an edit's diff is `metadata.files[].patch`** (opencode) or an ACP `diff`
+  block (claude, codex): the former becomes `details.diff` + `details.path`, the
+  pair the Edit panel already reads.
+- **a call may arrive with NO name.** codex-acp's file change is `title:
+  "Editing files"`, `kind: "edit"` and nothing else; the name is derived from
+  the kind at ingress (`KIND_TOOL_NAME`), never overridden when the adapter did
+  send one.
+- **the path spelling varies.** claude/gemini send `file_path`, opencode/omp
+  `path`, omp legacy tools `TargetFile`/`AbsolutePath`. `toolInputPath`
+  (`src/shared/lib/chat/tool/tool-input-path.ts`) is the one list read by
+  `parseMessageBlocks`, `resolveTargetFile`, the Read/Edit panels and the ACP
+  target.
+- **pi sends the shell command only as `title`** (`rawInput: null`), so a shell
+  call with no `command` argument takes the title as its command.
+
+`kind:"think"` now maps to `'think'` instead of `'read'` (a reasoning call drew
+a file reader); the panel itself is still chosen by NAME, because a plugin
+renderer may own an unknown name. opencode's `subagent` and claude's
+`Agent`/`Task` are delegations: their `{agent, description, prompt}` reaches the
+`task` panel.
+
+Measured coverage (each read from the adapter's own source or installed build;
+"kind" means a nameless call is named by its kind):
+
+| Harness | Tool names the adapter sends | State |
+|---|---|---|
+| `omp-acp` | omp's own (`read`/`edit`/`bash`/…) | as before, `details` passthrough |
+| `opencode` 2.2.5 | `shell`, `todowrite`, `webfetch`, `websearch`, `subagent`, `patch` | aliased; late `rawInput`; `metadata` facts/diffs |
+| `claude` 0.100.0 | `Bash`/`PowerShell`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`/`WebSearch`, `Agent`/`Task`, `TodoWrite`, `NotebookEdit`, MCP `mcp__…` | aliased (`PowerShell`, `Agent`, `WebFetch`, `TodoWrite`); `file_path`; ACP diff blocks |
+| `codex` 2.5/2.7 | `exec_command`, `write_stdin`, `view_image`, nameless file change, `update_plan` | aliased; kind-derived name; `exit_code`; `input.plan` |
+| `pi-acp` | `read`/`write`/`edit`/`bash`, `rawInput: null` | `_meta` terminal output/exit; command from title |
+| `qwen`, `antigravity` (`agy`) | gemini-family: `read_file`, `write_file`, `replace`, `run_shell_command`, `search_file_content`, `list_directory`, `web_fetch` | aliased; not measured end to end here (binary only) |
+| `dsh`, `minimax`, `command-code`, `kimi`, `cursor`, `zcode`, `jcode`, `hermes`, `omo`, `grok` | adapter-specific | the GENERIC body still renders their args/output; names matching the measured vocabularies are aliased; an unknown name with a known kind opens its kind's panel only when the adapter sent no name |
+
+Pinned by `frames-tool-shapes.test.ts`, `mapper.test.ts`, `tool-identity.test.ts`,
+`registry.test.ts`, `tool-aliases.test.ts`, `tool-input-path.test.ts`,
+`parser.test.ts` (opencode `todos`, codex `plan`) and `Bash.test.ts` (exit
+badge).
+
 ### v1 and v2 side by side: one internal model, an adapter at the boundary
 
 Kabmo sends `protocolVersion: 2` as its latest version, but the request also
