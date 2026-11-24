@@ -2058,10 +2058,80 @@ mode is still the agent's own selector.
   15.3 s, image and final answer delivered at 51.8 s. An empty `session/prompt` is
   refused (`-32602 Empty prompt`), and `session/resume` neither replays nor
   subscribes; `session/load` is the only request that surfaces the held frames.
-- **Not built:** `@file:` mentions travel as `@path` text, not ACP
-  `resource_link` blocks (agent-dependent); Kabmo's own subagent roster and
-  compaction controls remain RPC-only (an agent's INTERNAL background subagent is
-  recovered by the probe above).
+- **A frame belongs to the session it NAMES.** `session/update` carries
+  `sessionId`, and a subagents-RFD parent also announces children on its OWN
+  stream. The router therefore compares the address before folding anything
+  (`session-notifications.ts`): the parent's id folds into the transcript, an
+  ANNOUNCED child's id folds into that child's card, and an unknown id is
+  dropped. Before the gate, a multiplexing agent's child traffic merged into the
+  parent transcript and a child's `session/request_permission` was parked under
+  the parent's id — so the grant landed on the wrong session and two children
+  asking for the same command drew indistinguishable dialogs.
+- **A child is a session with its own card.** `subagents.ts` holds the
+  association (title/description/cancel/cwd/directories) with the RFD's PATCH
+  semantics — omitted = unchanged, `null` = cleared — plus the child's own
+  `state_update` and last prose. `subagent-frames.ts` turns one record into
+  ordinary `message_*` + `tool_execution_*` frames naming a `task` call, so the
+  existing fold, the transcript recorder and the reload path all render it with
+  no client change. A child that reports `idle` CLOSES its card; a card left
+  open spins forever because nothing else will ever end it. A running child also
+  keeps the parent out of the idle reclaim (`isBusy`), because the parent
+  process is what is executing it.
+- **The client advertises `subagents` and `session.plan`.** The RFD forbids a v1
+  agent from sending `subagent_update` unless the client advertised the
+  capability, so the handlers were unreachable before the advertisement. `plan`
+  was already rendered into the Todos panel while nobody advertised support.
+- **A restore ends on its own MARKER.** v2's `replayFrom` streams the retained
+  transcript before the reply; the window now closes on `replay_complete`, on an
+  idle `state_update`, or after a 15 s fallback — the previous 1.5 s fallback
+  was shorter than a large transcript takes to stream, so the tail of every
+  restore was dropped as "output nobody is watching". The buffer is capped at
+  20 000 frames and reports truncation instead of growing without bound.
+- **Frames that arrive before the setup answer are HELD, not dropped.** The
+  address gate needs the session id, which `session/new|load|resume` is still
+  answering; `session-inbound.ts` stages up to 2 000 frames and replays them in
+  arrival order, with a notice when the cap cut the tail. A restore's replay is
+  excluded: it owns its frames and its mapper is already in replay mode.
+- **Stop answers approvals per PROTOCOL, not per mood.** v1 blocks the agent on
+  the approval, so the client answers `cancelled`; v2's agent knows which request
+  belongs to the cancelled foreground work and must keep background requests
+  open — Zed models the same split as
+  `answers_permission_requests_on_cancel() === false`. Control calls this client
+  has open are withdrawn with `$/cancel_request` on both majors; the prompt
+  itself is left to `session/cancel` and the turn machine's grace window.
+- **Only a VERSION refusal is retried.** `initialize` sends v2 plus the v1 field
+  names, and retries as v1 only when the refusal is evidence of a version
+  mismatch (`-32022`, a `supported` list without 2, or the adapter's own wording).
+  Retrying every answered error re-sent `initialize` to an agent that had refused
+  for its own reason and reported the pair as a version problem it was not.
+  `KABMO_ACP_PROTOCOL=1` pins every connection to v1 — the kill switch for an
+  adapter that misbehaves under the dialect upstream still ships as unstable.
+- **An advertised capability is a promise the client serves.** `terminal` and
+  `elicitation` stay unadvertised (no surface exists, and advertising them parks
+  a turn on a dialog nobody draws), `session.configOptions.boolean` stays off
+  (the selector UI is select-only), and `auth.terminal` stays off (no TTY).
+  `session.compaction`, `session.plan` and `subagents` are advertised because
+  each has a consumer. `embeddedContext: false` is the one prompt capability that
+  changes the WIRE: `@path` links travel as `resource_link` blocks, and are
+  folded into the text when the agent explicitly refuses them (an absent field
+  is not a refusal).
+- **Teardown says `session/close` first.** When the agent advertises
+  `sessionCapabilities.close`, `destroyAcp` sends it before disposing the pipe;
+  a refusal is not a failure, because the process disposal is what v1-only agents
+  always relied on. Children's cards are closed before either step.
+- **A closed stdout is an exit.** A child that ends its output stream can answer
+  nothing more, so every parked call is refused immediately and the session is
+  reported gone — waiting for `exited` left a chat whose process was alive but
+  whose transport was one-way, with each request timing out on its own budget.
+- **An "always allow" grant needs an identity.** The key is the tool kind plus
+  the command/path the agent reported. A key derivable only from the TITLE is
+  marked and never persisted, because some adapters send one constant title and
+  a saved title grant would approve unrelated invocations after a reload.
+- **Not built:** ACP `terminal/*` and `elicitation/*` (refused with `-32601`),
+  `auth.terminal` login, and `session.configOptions.boolean`. `@file:` mentions
+  DO travel as `resource_link` blocks inside the workspace (see the
+  `embeddedContext` rule above); the omp RPC path still sends `@path` text.
+
 
 ---
 
