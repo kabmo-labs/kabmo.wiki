@@ -2085,6 +2085,48 @@ mode is still the agent's own selector.
   `@harness:omp:` scopes to `omp-rpc`. Measured in the browser: omp listed 319
   registry models, claude its 5 selectors, and Enter left
   `@harness:claude:claude/opus ` in the draft with the popup closed.
+- **Where a tool's NAME lives is per adapter, and five of them do not use the
+  spec field.** ACP only says an agent SHOULD send `name`, so
+  `resolveToolIdentity` (`lib/harness/acp/tool-identity.ts`) reads, in order:
+  the top-level `name`; `_meta["x.ai/tool"].name` (grok, which also carries
+  `kind`); `_meta.claudeCode.toolName` (zcode's bridge); a flat `_meta.toolName`
+  (qwen); `rawInput._toolName` (cursor's wrapped task); and — ONLY when neither
+  `name` nor `kind` is present — the `<tool>:` prefix of `title` (kimi, whose
+  start frame is `title` + streamed args and nothing else). Measured misses
+  before the rule: zcode's `Agent` (`kind:"other"`) drew no card at all, qwen's
+  `grep_search` degraded to a bare `grep`, kimi's `SetTodoList` matched the
+  `list` substring and drew a **Read** card, and kimi's `StrReplaceFile` drew
+  the JSON fallback. A title that merely contains a colon (a URL, `C:\…`,
+  prose) is not a name: the pattern demands `<identifier>: ` at the start.
+  Pinned by `tool-identity.test.ts` and `frames-vendor-names.test.ts`.
+- **A vendor vocabulary is one row in `AGENT_TOOL_ALIASES`, not a branch.** The
+  same class of bug — the panel lookup reads the NAME first — repeats for every
+  adapter's spelling, and each one is a table row: `shell_command` (command-code),
+  `run_terminal_command`/`search_replace` (grok), `write_stdin` (codex),
+  `StrReplaceFile`/`WriteFile`/`ReadFile`/`SetTodoList` (kimi), `view_file`/
+  `write_to_file`/`replace_file_content`/`find_by_name` (antigravity),
+  `str_replace_editor`/`run_code` (dsh), `delegate_task`/`execute_code`/
+  `search_files` (hermes), `execute` (opencode Code Mode). Four of them changed
+  the PANEL, not just the label: `delegate_task` drew Bash instead of Task,
+  `run_code`/`execute_code`/`execute` drew a Bash console instead of Eval, kimi's
+  `WriteFile` drew Edit instead of Write, and `find_by_name` drew `search_fs`
+  instead of `grep`. `name` still wins over `kind`, so a correctly-named call is
+  never reclassified by the alias table.
+- **Every READ path normalizes, not just the live one.** The parser copies a
+  block's `render` verbatim and never derives one, so a row that reaches the
+  client without it draws the JSON fallback — permanently. Five producers write
+  tool rows and each needed its own pass: the realtime fanout
+  (`normalizeAgentEvent`, omp RPC + ACP + peer relay), the JSONL reader, the ACP
+  replay (`chatMessageFromEvent`), the ACP recorder (same fold), and the codex
+  rollout. The sixth was the loader's own `chat_sessions` branch, which served
+  stored rows untouched — every chat written before the contract existed showed
+  JSON for all its tools while its live frames classified fine. It now runs
+  `normalizeTranscriptRows` (idempotent, and it keeps a corrupt row as it found
+  it instead of 500-ing the load). The mock fixtures were the seventh: 28 of 39
+  sample calls had no family while `tools-session` — the one that normalizes
+  itself — had all 39, so `getSessionData` now normalizes the whole session.
+  Pinned by `session-legacy-tools.test.ts` (a pre-contract row gets its family;
+  a stored family is never reclassified).
 - **Tool output and renderer key.** ACP nests text as
   `{type:"content", content:{type:"text"}}`; `acpToolOutput` flattens it onto
   `tool_execution_start`/`update`/`end`, and the shared fold prefers that
