@@ -65,6 +65,14 @@
 - **Adding dependencies:** if a package imports `'react'` in its published code, either pick a Preact-native alternative or hand-port the small surface you need — never re-introduce a react→preact alias to accommodate it.
 - **Event types:** Preact's `MouseEvent`/`KeyboardEvent` from `preact/compat` are generics requiring one type argument. Use `TargetedMouseEvent<HTMLElement>` for JSX handlers, and the DOM's own `globalThis.MouseEvent`/`globalThis.KeyboardEvent` for native `addEventListener` callbacks and terminal handlers.
 
+### 4c. Workspace Packages (One Prefix, One Package)
+
+- **A package is a prefix family, not a file.** `packages/` holds 31 manifests: 11 family packages (`kabmo-omp`, `kabmo-harness`, `kabmo-acp`, `kabmo-chat`, `kabmo-session`, `kabmo-fs`, `kabmo-git`, `kabmo-process`, `kabmo-settings`, `kabmo-workspace`, `kabmo-worktree`) and 20 singletons — `kabmo-sdk`/`kabmo-ui` (the plugin-facing pair) plus 18 runtime packages. A module that shares a prefix is a subpath of that family (`@kabmo-labs/kabmo-omp/session-reader`), never a new `kabmo-omp-*` manifest.
+- **A package boundary is an install boundary.** Add a package only for a new prefix domain or a contract that must not drag its family into a consumer. Otherwise add a file and an `exports` entry to the family.
+- **`exports` is the API, and it is explicit.** Every former package root is `./<folder>` and every former subpath is `./<folder>/<subpath>`; there is no catch-all wildcard, so a private file stays private. `tsconfig.json` mirrors the same map (no wildcard: `src/server/lib/bundler/tsconfig-paths.test.ts` requires every entry to name a real file), and `tsconfig.consumer.json` lists the browser-safe folders, not whole mixed packages.
+- **The family packages are mutually dependent by design** (ACP, OMP, harness, chat and session import each other). The publish catalog is therefore a publish order, not a topological order; the map and the publish shape live in [`docs/reference/workspace-packages.md`](https://github.com/kabmo-labs/kabmo/blob/main/docs/reference/workspace-packages.md).
+- **Never commit a `packages/<name>/package.json` with one file behind it.** That is the state this rule replaced: 112 manifests for one app.
+
 ### 5. Server vs Shared vs Client Modules
 - **Three-way split.** `src/server/**` is Bun-only (see the Runtime section at the top), `src/client/**` is browser-only, and `src/shared/**` is imported by both. Never import a `node:` builtin or `bun:sqlite` from `src/client/**` or `src/shared/lib/**`; if a shared module needs one, it belongs in `src/server/lib/**` instead.
 - Non-UI modules MUST be grouped into domain subfolders — never dumped flat in the root of `src/client/hooks/`, `src/client/data/`, `src/server/lib/`, `src/shared/lib/`, or `src/shared/types/`.

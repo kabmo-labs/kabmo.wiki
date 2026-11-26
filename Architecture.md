@@ -14,9 +14,15 @@ src/
 ├─ shared/    Imported by both — types, chat timeline folding, pure helpers
 └─ cli/       kabmo command (plain ESM, runs under Bun)
 
-packages/
-├─ kabmo-sdk/   the panel-plugin contract (types, backend API, slots)
-└─ kabmo-ui/    the Preact kit a plugin builds against
+packages/            31 npm packages, one per prefix family
+├─ kabmo-sdk/        the panel-plugin contract (types, backend API, slots)
+├─ kabmo-ui/         the Preact kit a plugin builds against
+├─ kabmo-omp/        every `kabmo-omp-*` module as subpaths
+├─ kabmo-harness/    every `kabmo-harness-*` module
+├─ kabmo-acp/        every `kabmo-acp-*` module
+├─ kabmo-chat/ · kabmo-session/ · kabmo-fs/ · kabmo-git/
+├─ kabmo-process/ · kabmo-settings/ · kabmo-workspace/ · kabmo-worktree/
+└─ 18 other singletons (contracts, db, paths, utilities)
 
 marketplace/plugins/
 ├─ command-runner/  a repository's commands, 18 sources across 15 toolchains
