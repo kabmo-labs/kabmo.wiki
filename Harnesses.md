@@ -1662,7 +1662,8 @@ boundary:
   `tool_call_content_chunk` are applied to the same accumulator; v2's single
   `tool_call_update` creates on first sight; `paused` stays open and `cancelled`
   is final; `plan_update` feeds the same Todos topic; `state_update` goes to the
-  turn machine instead of the mapper; terminal/compaction updates are ignored
+  turn machine instead of the mapper; `terminal_update`/`terminal_output_chunk`
+  feed the command card's body and exit code; compaction updates are ignored
   (no renderer).
 - **prompt lifecycle** — `AcpTurns.completion = 'state'`: the `session/prompt`
   response only acknowledges insertion (`messageId`), and an idle `state_update`
@@ -1688,9 +1689,14 @@ types as v1, and `state_update idle` closed the turn with `end_turn`. A real
 
 Deliberately outside this adapter, because the surface does not exist yet:
 elicitation (`elicitation/create`), `auth/login`/`auth/logout` (auth methods are
-normalized for the probe but no login control), Agent-owned terminal rendering
-(`terminal_update`/`terminal_output_chunk` are ignored), compaction rendering,
-and `session/close` (Kabmo kills the process). v2 background activity that keeps
+normalized for the probe but no login control), compaction rendering, and
+`session/close` (Kabmo kills the process). Agent-owned terminals ARE rendered:
+`terminal_update.output.data` (base64) and `exitStatus` feed the Bash card, and
+`terminal_output_chunk` appends deltas — measured on `claude-agent-acp` 0.113.0,
+whose final `tool_call_update` for a Bash call carries `status` alone. A
+`session_message` feeds the subagent card: the parent→child view is the task
+prompt, the child→parent view is the child's answer (its own stream carried only
+a thought chunk on the same run). v2 background activity that keeps
 updating after `idle` is also dropped by the turn gate: Kabmo's timeline has no
 open message to attach it to, and pretending it were foreground would resurrect
 a finished turn. `session/cancel` answers every parked approval, including one
