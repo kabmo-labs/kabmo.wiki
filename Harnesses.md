@@ -1628,7 +1628,7 @@ Measured coverage (each read from the adapter's own source or installed build;
 | `claude` 0.100.0 | `Bash`/`PowerShell`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`/`WebSearch`, `Agent`/`Task`, `TodoWrite`, `NotebookEdit`, MCP `mcp__…` | aliased (`PowerShell`, `Agent`, `WebFetch`, `TodoWrite`); `file_path`; ACP diff blocks |
 | `codex` 2.5/2.7 | `exec_command`, `write_stdin`, `view_image`, nameless file change, `update_plan` | aliased; kind-derived name; `exit_code`; `input.plan` |
 | `pi-acp` | `read`/`write`/`edit`/`bash`, `rawInput: null` | `_meta` terminal output/exit; command from title |
-| `qwen`, `antigravity` (`agy`) | gemini-family: `read_file`, `write_file`, `replace`, `run_shell_command`, `search_file_content`, `list_directory`, `web_fetch` | aliased; not measured end to end here (binary only) |
+| `qwen`, `antigravity` (`agy` 1.5.3) | gemini-family: `read_file`, `run_command`, `write_file`, `edit_file`, `invoke_subagent`, `manage_subagents`, `manage_task`, `define_subagent`, `send_message`, `schedule`, `search_web`, `ask_question` | file/shell tools aliased (`Path`, `CommandLine`, `TargetFile`); `invoke_subagent` is a Task card (capital `Prompt`/`Role`/`TypeName`); the six control verbs are the `agent_admin` card; `read_file`/`search_web` send no result payload |
 | `dsh`, `minimax`, `command-code`, `kimi`, `cursor`, `zcode`, `jcode`, `hermes`, `omo`, `grok` | adapter-specific | the GENERIC body still renders their args/output; names matching the measured vocabularies are aliased; an unknown name with a known kind opens its kind's panel only when the adapter sent no name |
 
 Pinned by `frames-tool-shapes.test.ts`, `mapper.test.ts`, `tool-identity.test.ts`,
@@ -2158,7 +2158,10 @@ mode is still the agent's own selector.
   truncating a file it does not read. The endpoint refuses a live non-rewindable
   harness with `harness_not_rewindable`; the client reports the same sentence.
 - **A subagent that outlives its turn is recovered from `session/load`.** antigravity
-  ends the turn right after `invoke_subagent` (the tool call is marked `completed`,
+  sends `invoke_subagent` with `{Prompt, Role, TypeName}` (capital letters; the
+  lowercase `prompt`/`description` spellings are empty), so the task row reads
+  those keys or the card falls back to the generic title `Run invoke_subagent`.
+  It ends the turn right after `invoke_subagent` (the tool call is marked `completed`,
   the agent sends a holding sentence, `session/prompt` answers `stopReason:"end_turn"`)
   and holds the subagent's completion until the next request — upstream
   [google-antigravity/antigravity-cli#1461](https://github.com/google-antigravity/antigravity-cli/issues/1461),
