@@ -1509,12 +1509,13 @@ routes edits through the client had to refuse them. The advertisement is now
 |---|---|
 | `fs.readTextFile` / `fs.writeTextFile` | `client-fs.ts` serves both against the session's workspace |
 | `session.notices` | `AcpFrameMapper` already renders `notice`, and the turn gate was moved so a notice sent between turns is not dropped |
+| `elicitation.form` | `session-elicitations.ts` parks the request and the ask card draws its JSON Schema; URL mode is still absent (no secure out-of-band browser surface) |
 
 Everything else is deliberately absent, and each omission is a promise Kabmo
 cannot keep: `terminal` (no bridge surfaces a terminal's live output in the
-timeline), `elicitation` (no form/URL dialog), `auth.terminal` (Kabmo does not
-reproduce the agent's launch line interactively), `session.configOptions.boolean`
-(the selector UI is select-only) and `session.compaction` (no renderer). An
+timeline), `elicitation.url`, `auth.terminal` (Kabmo does not reproduce the
+agent's launch line interactively), `session.configOptions.boolean` (the
+selector UI is select-only) and `session.compaction` (no renderer). An
 advertised capability the client cannot serve parks a turn on a call nobody
 answers — the same failure the explicit refusal exists to prevent.
 
@@ -1552,7 +1553,7 @@ change knows whether it is filling a hole or re-deciding a choice:
 | Prompt Turn | Chunks, usage and notices; stop reasons forwarded. Compaction updates are not advertised, so a spec-compliant agent falls back to a normal message. |
 | Content | Prompts carry text and, when the agent advertised `image`, images. Tool output and chunks expose embedded-resource text and name resource links. Audio is never sent. |
 | Tool Calls | `tool_call_update` merges as a PATCH; `diff` blocks become the Edit panel; permission requests park and are answered (or `cancelled` on Stop). Embedded terminal content is not rendered because terminals are not advertised. |
-| Elicitation | Not advertised: no form/URL dialog exists, and advertising it would park the agent on a question nobody draws. |
+| Elicitation | Form mode is advertised and drawn by the ask card (`q0` plus its paired free-text field: `_custom` on opencode/claude, `_other` on antigravity, `_note` on codex). URL mode is refused with `-32602`; stops answer parked forms with `cancel`. |
 | File System | Both methods served inside the session root. |
 | Cancellation | `session/cancel` answers every parked approval with `cancelled`; `$/cancel_request` answers the named one; an agent's `-32800` answer closes the turn as cancelled rather than as an error. |
 | Terminals | Not advertised: there is no bridge from an ACP terminal to the timeline, and advertising one would route shell work into a terminal the user cannot see. |
@@ -1623,12 +1624,12 @@ Measured coverage (each read from the adapter's own source or installed build;
 
 | Harness | Tool names the adapter sends | State |
 |---|---|---|
-| `omp-acp` | omp's own (`read`/`edit`/`bash`/…) | as before, `details` passthrough |
-| `opencode` 2.2.5 | `shell`, `todowrite`, `webfetch`, `websearch`, `subagent`, `patch` | aliased; late `rawInput`; `metadata` facts/diffs |
-| `claude` 0.100.0 | `Bash`/`PowerShell`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`/`WebSearch`, `Agent`/`Task`, `TodoWrite`, `NotebookEdit`, MCP `mcp__…` | aliased (`PowerShell`, `Agent`, `WebFetch`, `TodoWrite`); `file_path`; ACP diff blocks |
-| `codex` 2.5/2.7 | `exec_command`, `write_stdin`, `view_image`, nameless file change, `update_plan` | aliased; kind-derived name; `exit_code`; `input.plan` |
+| `omp-acp` | omp's own (`read`/`edit`/`bash`/…) | as before, `details` passthrough; an `ask` call is the ask card; Send answer posts a normal prompt (no ACP dialog) |
+| `opencode` 2.2.5 | `shell`, `todowrite`, `webfetch`, `websearch`, `subagent`, `patch`, `question` | aliased; late `rawInput`; `metadata` facts/diffs; `question` is the ask card with Send answer |
+| `claude` 0.100.0 | `Bash`/`PowerShell`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`/`WebSearch`, `Agent`/`Task`, `TodoWrite`, `NotebookEdit`, `AskUserQuestion`, MCP `mcp__…` | aliased (`PowerShell`, `Agent`, `WebFetch`, `TodoWrite`); `file_path`; ACP diff blocks; `AskUserQuestion` is the ask card with Send answer |
+| `codex` 2.5/2.7 | `exec_command`, `write_stdin`, `view_image`, nameless file change, `update_plan`, `request_user_input` | aliased; kind-derived name; `exit_code`; `input.plan`; `request_user_input` is the ask card with Send answer |
 | `pi-acp` | `read`/`write`/`edit`/`bash`, `rawInput: null` | `_meta` terminal output/exit; command from title |
-| `qwen`, `antigravity` (`agy` 1.5.3) | gemini-family: `read_file`, `run_command`, `write_file`, `edit_file`, `invoke_subagent`, `manage_subagents`, `manage_task`, `define_subagent`, `send_message`, `schedule`, `search_web`, `ask_question` | file/shell tools aliased (`Path`, `CommandLine`, `TargetFile`); `invoke_subagent` is a Task card (capital `Prompt`/`Role`/`TypeName`); the six control verbs are the `agent_admin` card; `read_file`/`search_web` send no result payload |
+| `qwen`, `antigravity` (`agy` 1.5.3) | gemini-family: `read_file`, `run_command`, `write_file`, `edit_file`, `invoke_subagent`, `manage_subagents`, `manage_task`, `define_subagent`, `send_message`, `schedule`, `search_web`, `ask_question` | file/shell tools aliased (`Path`, `CommandLine`, `TargetFile`); `invoke_subagent` is a Task card (capital `Prompt`/`Role`/`TypeName`); the five control verbs are the `agent_admin` card; `ask_question` is the ask card with Send answer; `read_file`/`search_web` send no result payload |
 | `dsh`, `minimax`, `command-code`, `kimi`, `cursor`, `zcode`, `jcode`, `hermes`, `omo`, `grok` | adapter-specific | the GENERIC body still renders their args/output; names matching the measured vocabularies are aliased; an unknown name with a known kind opens its kind's panel only when the adapter sent no name |
 
 Pinned by `frames-tool-shapes.test.ts`, `mapper.test.ts`, `tool-identity.test.ts`,
@@ -1688,8 +1689,8 @@ types as v1, and `state_update idle` closed the turn with `end_turn`. A real
 `session/load`.
 
 Deliberately outside this adapter, because the surface does not exist yet:
-elicitation (`elicitation/create`), `auth/login`/`auth/logout` (auth methods are
-normalized for the probe but no login control), compaction rendering, and
+URL elicitation (`elicitation/create` with `mode:"url"`), `auth/login`/`auth/logout`
+(auth methods are normalized for the probe but no login control), compaction rendering, and
 `session/close` (Kabmo kills the process). Agent-owned terminals ARE rendered:
 `terminal_update.output.data` (base64) and `exitStatus` feed the Bash card, and
 `terminal_output_chunk` appends deltas — measured on `claude-agent-acp` 0.113.0,
@@ -2229,8 +2230,9 @@ mode is still the agent's own selector.
   `KABMO_ACP_PROTOCOL=1` pins every connection to v1 — the kill switch for an
   adapter that misbehaves under the dialect upstream still ships as unstable.
 - **An advertised capability is a promise the client serves.** `terminal` and
-  `elicitation` stay unadvertised (no surface exists, and advertising them parks
-  a turn on a dialog nobody draws), `session.configOptions.boolean` stays off
+  URL elicitation stay unadvertised (no surface exists, and advertising them
+  parks a turn on a dialog nobody draws), while form elicitation IS advertised
+  and drawn by the ask card; `session.configOptions.boolean` stays off
   (the selector UI is select-only), and `auth.terminal` stays off (no TTY).
   `session.compaction`, `session.plan` and `subagents` are advertised because
   each has a consumer. `embeddedContext: false` is the one prompt capability that
@@ -2249,8 +2251,8 @@ mode is still the agent's own selector.
   the command/path the agent reported. A key derivable only from the TITLE is
   marked and never persisted, because some adapters send one constant title and
   a saved title grant would approve unrelated invocations after a reload.
-- **Not built:** ACP `terminal/*` and `elicitation/*` (refused with `-32601`),
-  `auth.terminal` login, and `session.configOptions.boolean`. `@file:` mentions
+- **Not built:** ACP `terminal/*` and URL elicitation (`mode:"url"`, refused
+  with `-32602`), `auth.terminal` login, and `session.configOptions.boolean`. `@file:` mentions
   DO travel as `resource_link` blocks inside the workspace (see the
   `embeddedContext` rule above); the omp RPC path still sends `@path` text.
 
