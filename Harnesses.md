@@ -530,13 +530,14 @@ order is what lets the override win — and both values go through `legiblePair`
 each variant clears the 3:1 non-text floor on every shipped palette.
 
 Pinned by `harness-tabs.test.tsx` (empty `textContent`, `aria-label` carries the
-name, 18px mark, dimmed blocked tab), `harness-glyph.test.ts` (the measured
+name, 18px mark, dimmed blocked tab), `picker-close.test.tsx` (no strip once the
+chat owns its harness), `harness-glyph.test.ts` (the measured
 `viewBox` crop and `data-harness-id` on the svg), `icon-paint-harness.test.ts`
 (the two surfaces differ, the surface rule follows the brand rows, the tab strip
 keeps both hues in monochrome) and `brand-color.test.ts` (both variants clear the
 floor).
 
-### A tab that cannot be pressed still has to EXPLAIN itself
+### A tab that cannot run still has to EXPLAIN itself
 
 Four measured defects, three of which made the reason unreachable:
 
@@ -547,18 +548,16 @@ Four measured defects, three of which made the reason unreachable:
    The tab therefore uses `aria-disabled`, stays focusable, and keeps its handler.
 2. **A nested `title` wins.** `HarnessGlyph` sets `title="Session runs on claude"`
    on its own `<span>`, and that span is INSIDE the tab button — the browser shows
-   the innermost title, so a locked tab announced the generic sentence and never
-   the explanation one level up. That is the reported "tooltip tidak informatif".
+   the innermost title, so a tab announced the generic sentence and never the
+   explanation one level up. That is the reported "tooltip tidak informatif".
    Inside a named control the mark is drawn with `decorative`: no `title`, no
    `role="img"`, no `aria-label`.
 3. **`cursor-help` is a QUESTION MARK.** Reported as "kenapa ada icon tanda tanya
    ketika hover" — on macOS the help cursor *is* an arrow with a `?`, which read
-   as a stray icon over an icon-only tab. Three states now, each earned:
-   `pointer` where a press selects (or opens that agent's settings), `not-allowed`
-   where the chat already runs on another agent and a press cannot switch
-   anything (the state most tabs are in once a transcript exists — reported from
-   use as "kasih tanda larangan"), and `default` on the current selection, which
-   is not a refusal.
+   as a stray icon over an icon-only tab. Every tab now says `cursor-pointer`: a
+   press selects, or a blocked tab opens that agent's settings. The
+   `not-allowed` state that used to mark a chat already owned by another agent is
+   gone with the strip itself — see below.
 4. **A missing install was blamed for an auth failure.** Measured in the running
    picker: `codex` was blocked with `Authentication required` and the tab
    appended `npm i -g @agentclientprotocol/codex-acp` — advising a user to install
@@ -569,14 +568,17 @@ Four measured defects, three of which made the reason unreachable:
    with `harnessCategoryId`), because login and install are both fixed there; it
    used to re-probe and `console.warn` the answer into devtools.
 
-The sentence itself names the OWNER. "Start a new chat to use claude" was true
-and useless — it never said which agent already held the chat, so a lock could
-not be told from a mistake:
+The strip only exists while the chat is still choosing its harness. `Panel` gates
+it on `harnessEditable` — `useSessionHarness` answers false once the chat has a
+message or a sidebar row, and a fork is fixed to its source — so a running chat
+draws no tabs at all. Drawing them dimmed was the earlier answer, and it left the
+composer's picker with a row of controls whose only possible outcome was a
+refusal.
+
+What a tab says now:
 
 - blocked → `<label>: <agent's words>` (+ `— install: …` only when nothing launched);
-- chat already started → `Cannot switch to <label>: this chat already started on
-  <owner>. Start a new chat to use <label>.`;
-- the tab IS the owner → `<label> is the agent this chat already started on.`;
+- the tab IS the pick → `<label> is the agent this chat picked.`;
 - otherwise → `<label> · <agent name> <version>` from the probe.
 
 The same sentence is the accessible one: `title` for the pointer and
