@@ -2259,6 +2259,14 @@ mode is still the agent's own selector.
 
 ---
 
+## Saved accounts: one CLI home per account
+
+- **The adapter table owns the whole recipe.** `packages/kabmo-harness/src/accounts/accounts.ts` names, per harness, the home variable, the sign-in line, the env for both sign-in and launch, and the ambient variables to drop. The settings card renders that same recipe as `loginCommand`; the spawn applies it. Never write a second copy in the panel.
+- **Codex and Claude name their own home** (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), so an account is a directory.
+- **Antigravity is a HOME, not a `GEMINI_HOME`.** `agy` 1.5.21 ignores `GEMINI_HOME`; a login run with it wrote into the host `~/.gemini`, so the account card stayed "Not signed in" after a completed code paste. The token store (OS keyring included) is resolved from HOME: measured by spawning `agy acp` with an empty `HOME` — the log said `You are not logged into Antigravity` while the host login existed — and with `HOME` pointing at a copy of `antigravity-oauth-token`, the same spawn authenticated as that token's email. The account env therefore sets `HOME` (and `USERPROFILE` on Windows).
+- **Sign-in and launch are the same command.** `agy acp --login` is the base `agy acp` plus `--login`; both receive the account env from the one adapter, so a chat cannot start on a different login than the one the panel verified.
+- **Where the token lands:** `<HOME>/.gemini/antigravity-cli/antigravity-oauth-token` (shape `{ token: { access_token }, auth_method, id_token_email }`). Older ACP builds wrote `<GEMINI_HOME>/antigravity-acp/acp_token.json`; the reader still accepts it. Verify reads that file, never the keyring.
+
 ## Adding a harness
 
 - **A harness is a row, not a build.** `custom_harnesses` holds `{ id, label, initial, command, env, note }`; `src/server/lib/harness/custom.server.ts` loads it into a process-wide registry and publishes a descriptor to the shared catalog. The ACP transport was already generic — a launch line is a command vector, the handshake is one implementation, and the settings page reads `/api/harness` — so nothing in the session path is per-agent.
@@ -2272,7 +2280,6 @@ mode is still the agent's own selector.
 
 - `harness_events` persistence — needed by `dsh`, which has no `loadSession`.
 - The discover dialog with a count preview.
-- Hosting an agent's terminal auth flow in Kabmo's own PTY.
 
 ## The session ownership lease's primitive is per-platform (omp 19.0.1)
 
