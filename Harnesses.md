@@ -2317,3 +2317,34 @@ rather than passing tautologically — verified by reverting the branch).
 A 32-bit Linux `struct flock` is a different layout (16 bytes, not 32) and is
 refused as `null` ("cannot answer") instead of guessed at; a `null` is not
 "free", and `ownership.server.ts` falls back to the instance registry.
+
+### An agent's permission ladder IS the access control, and a silent agent gets none
+
+ACP publishes one `mode` selector, and several adapters put their PERMISSION
+levels in it: claude (`default`/`acceptEdits`/`plan`/`auto`/`bypassPermissions`),
+codex (`read-only`/`workspace-write`/`agent`/`agent-full-access`), zcode
+(`plan`/`build`/`edit`/`guarded`/`yolo`), antigravity, command-code, qwen, kimi
+and hermes. The composer drew that ladder as **Session Mode** beside Kabmo's
+Access Control, so `Bypass permissions` and `Always ask` were on screen at once
+and the tier silently answered requests the mode chip said would be asked —
+two access controls, contradicting each other.
+
+`access-ladder.ts` classifies a ladder as an access policy (two or more values
+or names using permission vocabulary, so `omp-acp`'s default/plan pair,
+opencode's agent roster and cursor's agent/ask/plan keep their own control) and
+the composer then:
+
+- draws those values INSIDE the Access Control dropdown (`AccessDropdown`
+  `ladder`), labelled by the agent's own current mode, and sends `set_mode`;
+- draws no Session Mode chip and no Plan button (Plan is one of the rows);
+- forces the tier to `always-ask`, so a stored `yolo` cannot auto-answer beside
+  the agent's "Manual" — `useChatTimelineAccessMode(…, ladderOwnsAccess)`.
+
+The other half is the opposite case. Three adapters never send
+`session/request_permission` at all — measured 2026-12-03: `jcode` 0.99.1's
+`src/cli/acp.rs` has no `permission` token, and `pi-acp` 0.0.34 requests it only
+for pi's own extension dialogs, which covers `pi` and `omo`. Their tool calls
+run ungated, so the three tiers answer nothing; `HarnessDescriptor.approvals:
+false` + `harnessRaisesApprovals()` removes the chip entirely (the Goal toggle
+stays — Kabmo owns that loop). Verified against the installed binaries and the
+pinned npm packages, not from documentation alone.
