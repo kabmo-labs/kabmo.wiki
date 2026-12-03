@@ -500,11 +500,29 @@ is where that turned out to be broken — and a blocked tab is dimmed with OPACI
 because the colour mode paints it a brand hue that no `text-ink/35` can outrank:
 a hue-only mute left an unavailable agent looking as ready as the one beside it.
 
-`HARNESS_GLYPH_SIZE` is `{ compact: 12, touch: 13, tab: 18 }`. The tab gets its
-own entry rather than reusing `touch`: reusing it would mean growing the sidebar
-silently shrinks the composer's tabs, and the two are not the same kind of
-surface — a session row is a dense list, the tab strip is a primary control whose
-mark IS the target.
+`HARNESS_GLYPH_SIZE` is `{ compact: 12, touch: 13 }`. The tab reuses `compact`:
+the tab selects the model list, and that list draws each row's harness mark at
+12px, so an 18px tab mark showed the same agent at two sizes on one surface
+(measured in the picker: the tab's mark was 18px above a 12px row mark).
+
+**The active tab is the app's selected-chip tint, not `bg-paper`.** The strip is a
+translucent band over the popover, so an opaque paper fill and the popover behind
+it differ by roughly 2% on the light palettes and the selected tab read as an
+unselected one. The fill is `bg-ink/10` (the `TabChip` family) plus a 2px `bg-ink`
+bar drawn as a real element — the earlier `shadow-[inset_0_-2px_0_0_currentColor]`
+resolved to the transparent default in a WebKit build (measured: `--tw-shadow`
+stayed `0 0 #0000`), so the indicator never painted.
+
+**Every picker band is one height** (`model-dropdown/bands.ts`,
+`PICKER_BAND_HEIGHT`): Add provider, Search, the thinking ladder and the harness
+strip all measure 36px — 48px on a coarse pointer, where a tab's `tap-chip` floor
+is 44px and the band keeps 4px of air around it. They had drifted to 35 / 34 / 32
+/ 28 because each band owned its padding, and a fixed height that still allowed
+flex shrink collapsed the thinking ladder to its 20.3px content. The strip's
+FIRST mark also shares the rows' column: `7px` strip inset + `6px` tab padding +
+half a `12px` mark lands on the same axis as the `10px` rail inset + half of its
+`18px` slot. A coarse tab centres its mark 22px in instead, so the whole strip is
+pulled 3px left (`PICKER_STRIP_SHIFT`) rather than every band shifting right.
 
 **`size` is measured against the INK, not the source viewport.** Reported as "the
 icons look different sizes". They were: every mark is drawn at one `size`, but a
@@ -530,7 +548,7 @@ order is what lets the override win — and both values go through `legiblePair`
 each variant clears the 3:1 non-text floor on every shipped palette.
 
 Pinned by `harness-tabs.test.tsx` (empty `textContent`, `aria-label` carries the
-name, 18px mark, dimmed blocked tab), `picker-close.test.tsx` (no strip once the
+name, 12px mark matching the list, dimmed blocked tab), `picker-close.test.tsx` (no strip once the
 chat owns its harness), `harness-glyph.test.ts` (the measured
 `viewBox` crop and `data-harness-id` on the svg), `icon-paint-harness.test.ts`
 (the two surfaces differ, the surface rule follows the brand rows, the tab strip
