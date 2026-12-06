@@ -800,10 +800,30 @@ picker's own 512px instead of the screen width.
 The card is also the ONLY scroller on a phone. Two scroll traps were measured:
 the harness list capped itself at `46vh` and scrolled while the card had most of
 the screen empty below it, and the phone card had a second `overflow-y-auto` on
-its own body — so a drag near the bottom moved the container, not the table. The
-list is now plain flow and the body holds `min-h-0 flex-1 overflow-y-auto`;
-measured `listScrolls: false, cardScrolls: true` with the whole 13-row list laid
-out below the fold.
+its own body — so a drag near the bottom moved the container, not the table.
+
+The scroller is now the **harness list alone** (`index.tsx`: the `div` wrapping
+`HarnessTable` carries `min-h-0 scrollbar-overlay-container`). The identity block
+above it and the update/link/footer strip below are `shrink-0` siblings OUTSIDE
+that div, so a seventeen-row roster scrolls under a pinned header and footer
+instead of carrying the wordmark, the version lines and `Made with love…` off
+screen. Measured in Chromium at 1440x900, 1440x560 and 390x844: scrolling the list
+to its end left the header at `y=23..110` and the footer at `y=483..513` unmoved;
+the card itself never scrolled (`pageScrolls: false`). `min-h-0` without `flex-1`
+is the shared `Modal` shell's shape — the list takes its content height while the
+card is short and is the one item that shrinks once `max-h` clamps the card.
+
+**The list says it continues.** A roster cut at the card's edge reads as the end
+of the list, so a floating `More agents ↓` pill sits over the last visible row
+while anything remains below it. `useScrollableBelow` (`hooks/ui/scroll-bottom-hint.ts`)
+answers that from three signals, because the answer changes without a scroll:
+`scroll`, the scroller's own resize (the card is bounded by the window) and the
+CONTENT's resize (rows arrive after a probe; the skeleton is replaced by the
+table). Measured: at 1365x768 the desktop list is 356px tall against 424px of
+content and the pill shows at `y=436..466`; pressing it scrolls to `scrollTop=68`
+(the tail) and the pill retracts. At 390x844 the phone list is 426px against 776px
+and the same click lands at the tail. The jump uses `behavior: 'smooth'` unless
+`usePrefersReducedMotion` reports the OS setting, which gets `'instant'`.
 
 The phone tracks are their own pair, because the desktop pair starves the name:
 `minmax(0,1fr) 7rem 1.75rem` measured **168 / 112 / 28 px** at 324px of content
