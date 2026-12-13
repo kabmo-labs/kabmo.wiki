@@ -25,10 +25,13 @@ millisecond over the LAN address and restores all four.
 The order is therefore a **tier**, not a score (`src/shared/lib/connect/tier.ts`):
 
 ```
-0  tailscale    https://<node>.<tailnet>.ts.net
+0  tailscale    https://<node>.<tailnet>.ts.net[:<port>]
 1  lan          http://192.168.x.x:3000
 2  cloudflare   https://<host>.<domain>
 ```
+
+The Tailscale port is present only when Serve published on an alternate (`:8443`); 443 is
+portless.
 
 A lower tier always wins while it is reachable; the round trip only breaks ties inside a tier. A
 same-tier switch needs a gain of more than 30 ms **and** more than 20%, because every switch is a
@@ -38,25 +41,38 @@ page load.
 
 ### Tailscale Serve
 
-`tailscale serve --bg --yes --https=443 http://127.0.0.1:<port>`
+`tailscale serve --bg --yes --https=<port> http://127.0.0.1:<port>`
 
 - Proxies **only** to `http://127.0.0.1`, so Kabmo does not need `--lan` for this route. The
   listener stays on loopback.
 - TLS terminates on **this machine** with a certificate the platform already trusts, so every shell
   accepts it with no pinning work — and Tailscale never sees the traffic.
 - `--bg` is what makes the share survive a reboot and a `tailscale down`/`up`.
-- Stopping uses `serve --https=443 off`, never `reset`: reset would also remove every other share
-  the user configured by hand.
+- **443 is tried first, then 8443 and 10000.** A daemon bound to the tailnet IP's 443 (nginx is the
+  reported case) refuses `bind: address already in use`; the share then moves to the next port, and
+  the pairing origin names the port that actually answered.
+- **The advertised origin comes from `serve status --json`.** Only a `Web` entry whose root handler
+  proxies to `127.0.0.1:<this server's port>` is this server; a share for another app is not an
+  address Kabmo may put in the QR. The external port is kept (`https://<node>:8443`), because a
+  portless URL on a host whose 443 belongs to someone else lands on that vhost.
+- Stopping turns off **the port that was published**, read from that same status, never `reset`:
+  reset would also remove every other share the user configured by hand.
 - The macOS App Store and Standalone variants ship the CLI inside the app bundle
   (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`), so a `Bun.which` miss is not "not
   installed".
 - On Linux, `sudo tailscale set --operator=$USER` once, or only root may share a port.
 
-**Measured failure mode:** with HTTPS disabled for the tailnet, `serve` does not answer at all. The
-spawn therefore has a 15 s deadline that *settles* the call — a killed process whose child still
-holds the pipe leaves `Response(proc.stdout).text()` pending forever, which hung the route for the
-full three minutes a smoke test allowed. The card says "Tailscale did not answer within 15 seconds.
-HTTPS may be disabled for this tailnet" rather than "timed out".
+**Measured failure mode:** a host with nginx on the tailnet IP's 443 was advertised as
+`https://<node>.<tailnet>.ts.net/` while Kabmo's own share lived on 8443. The phone reached nginx
+and failed with "the certificate is for a different host name"; editing the URL to `:8443` by hand
+was the only workaround. `serveIsUp` had counted *any* non-empty `TCP`/`Web` object as up, and the
+origin was built from the MagicDNS name with no port.
+
+**Second measured failure mode:** with HTTPS disabled for the tailnet, `serve` does not answer at
+all. The spawn therefore has a 15 s deadline that *settles* the call — a killed process whose child
+still holds the pipe leaves `Response(proc.stdout).text()` pending forever, which hung the route for
+the full three minutes a smoke test allowed. The card says "Tailscale did not answer within 15
+seconds. HTTPS may be disabled for this tailnet" rather than "timed out".
 
 ### Cloudflare Tunnel — named only
 
@@ -339,7 +355,7 @@ socket address, which a caller cannot forge.
 | `/pair` is public and sets the cookie | `200 text/html`, `Set-Cookie: kabmo_device=…; HttpOnly; SameSite=Lax` |
 | The page renders | Chromium at 1440×900 and 390×844: QR, countdown, routes, device table, revoke |
 | The QR is scannable | `qr.roundtrip.test.ts` decodes the server's own matrix with the same `jsQR` the page uses, including the widest payload |
-| Tailscale CLI parsing | stand-in binary answering the real JSON shapes |
+| Tailscale CLI parsing | stand-in binary answering the real JSON shapes: a 443 share, an 8443 share, a foreign share, a TCP-only entry, a busy 443 falling back to 8443, and stop turning off the published port |
 | cloudflared lifecycle | stand-in binary that records its argv and the config it was handed: runtime copy names this port, `--config` points at the copy, the copy is gone after stop; start, reuse, stop, spawn failure |
 | cloudflared config path | `cloudflared-config.test.ts`: saved path wins over env, empty resets, relative/missing/hostname-less files are refused; `tunnels.test.ts`: the route refuses those same shapes and stops a running tunnel when the path changes |
 | Route order | `tier.test.ts`, `RouteChoiceTest.kt`, `RouteChoiceTests.swift` — the same cases in three languages |
