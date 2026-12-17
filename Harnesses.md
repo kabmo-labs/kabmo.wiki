@@ -1054,6 +1054,24 @@ installed and refused a harness whose binary is only reachable through its
 configured launch line. It now uses `commandAvailable` (user command + the
 bridge's required runtime), which is the rule the spawn and the status card use.
 
+**A self/own harness can READ its latest without being installed by Kabmo.** The
+version read previously asked npm only for `kind: 'npm'` agent packages and CLI
+parts with `cli.pkg`; every `self`/`own` row therefore had `latest: null` and
+never reported a new version. Facts now carry `latest` sources (`npm` or a
+GitHub `/releases/latest` redirect, optional `major` line), and CLI parts carry
+their own `cli.pkg` where the CLI is published on npm (`codex` -> `@openai/codex`,
+`zcode` -> `zcode-app-cli`, `pi` -> `@earendil-works/pi-coding-agent`). OpenCode
+chooses by installed major: 1.x reads `opencode-ai` on npm, 2.x reads
+`anomalyco/opencode` releases. A vendor-managed (`own`) row reports the newer
+version but offers no download button, because the update route still refuses to
+replace a binary Kabmo did not install. The About check controls also force a
+harness version re-read (`?force=1`) alongside `/api/updates/check`.
+
+**Pre-release suffixes are ordered, not ignored.** `dsh` is installed at
+`0.3.0-rc.1` while npm serves `0.3.0-rc.3`; stripping the suffix made both
+`0.3.0` and hid the update. `compareVersions` now orders pre-releases below the
+release and `rc.3` above `rc.1`.
+
 **A dash is a real answer.** `updateAvailable` needs BOTH numbers; one missing
 shows `—` with the reason, never "up to date". A row with no probe has no running
 version, and claiming otherwise would be fabricating a fact.
