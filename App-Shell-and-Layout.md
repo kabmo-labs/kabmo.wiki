@@ -4,7 +4,7 @@
 
 ### The Oh-My-Pi Autonomous Agent (`oh-my-pi`)
 - **Primary Function**: Autonomous CI/CD pipeline monitoring, build log analysis, dependency resolution, and edge deployment verification.
-- **Runtime Target**: Bun 1.4.x with native ESM and TypeScript striping.
+- **Runtime Target**: Bun 1.5.x with native ESM and TypeScript striping.
 - **Framework Integration**: Elysia edge routes & Rsbuild plugins.
 
 ### Kabmo Web View Interface
